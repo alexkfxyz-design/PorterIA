@@ -15,7 +15,7 @@ const dow = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return
 const hh = (h: number) => (h >= 24 ? "00:00" : `${String(Math.floor(h)).padStart(2, "0")}:00`);
 
 export default function Experience({ waNumber }: { waNumber?: string }) {
-  const [t, setT] = useState(0.72);
+  const [t, setT] = useState(0.45);
   const [sel, setSel] = useState<UiSpaceId | null>(null);
   const [chat, setChat] = useState(false);
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
