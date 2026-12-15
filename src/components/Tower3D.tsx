@@ -269,13 +269,14 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
       <WindowLights n={n} amenity={!!amen} />
       {amen?.map((id) => <Furniture key={id} id={id} />)}
       {amen && <B s={[W - 0.4, 0.02, D - 0.4]} p={[0, 0.235, 0]} m={m.stone} />}
-      {amen?.map((id) => <Hotspot key={id} id={id} onPick={onPick} active={selected === id} />)}
+      {amen?.map((id) => <Hotspot key={id} id={id} onPick={onPick} active={selected === id} hidden={!!selected && selected !== id} />)}
     </group>
   );
 }
 
 // ---------- marcador clicable ----------
-function Hotspot({ id, onPick, active }: { id: UiSpaceId; onPick: (id: UiSpaceId) => void; active: boolean }) {
+function Hotspot({ id, onPick, active, hidden }: { id: UiSpaceId; onPick: (id: UiSpaceId) => void; active: boolean; hidden?: boolean }) {
+  if (hidden) return null;
   const s = UI_SPACES.find((x) => x.id === id)!;
   const pos: Record<string, [number, number, number]> = {
     kitchen: [W / 2 + 0.3, 0.8, D / 2], lounge: [-W / 2 - 0.3, 0.8, D / 2], quincho: [-W / 2 - 0.3, 0.8, D / 2],
@@ -294,8 +295,14 @@ function Hotspot({ id, onPick, active }: { id: UiSpaceId; onPick: (id: UiSpaceId
 // ---------- azotea, lobby, piscina, entorno ----------
 function Roof({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: UiSpaceId) => void }) {
   const m = useMats();
+  const g = useRef<THREE.Group>(null);
+  const sel = UI_SPACES.find((s) => s.id === selected);
+  const selFloor = sel && sel.floor >= 1 && sel.floor <= FLOORS ? sel.floor : null;
+  useFrame((_, dt) => {
+    if (g.current) g.current.position.y = damp(g.current.position.y, ROOF + (selFloor ? 10 + (FLOORS + 1 - selFloor) * 0.35 : 0), 3, dt);
+  });
   return (
-    <group position={[0, ROOF, 0]}>
+    <group ref={g} position={[0, ROOF, 0]}>
       <RoundedBox args={[W + 0.7, 0.3, D + 0.7]} radius={0.1} position={[0, 0.15, 0]} material={m.concrete} castShadow receiveShadow />
       <mesh position={[0, 0.75, 0]}><boxGeometry args={[W + 0.6, 0.9, D + 0.6]} /><meshPhysicalMaterial color="#d9ecf5" transparent opacity={0.16} roughness={0.05} side={THREE.DoubleSide} /></mesh>
       {/* pérgola */}
@@ -310,7 +317,7 @@ function Roof({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
       {[[-6.3, -4.3], [6.3, -4.3], [-6.3, 4.3], [6.3, 4.3]].map(([x, z]) => (
         <group key={`${x}${z}`}><B s={[0.9, 0.6, 0.9]} p={[x, 0.6, z]} m={m.concrete} /><mesh position={[x, 1.25, z]} material={m.green} castShadow><sphereGeometry args={[0.6, 16, 12]} /></mesh></group>
       ))}
-      <Hotspot id="terraza" onPick={onPick} active={selected === "terraza"} />
+      <Hotspot id="terraza" onPick={onPick} active={selected === "terraza"} hidden={!!selected && selected !== "terraza"} />
     </group>
   );
 }
@@ -341,11 +348,11 @@ function Pool({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
       <B s={[12, 0.3, 9]} p={[0, 0.15, 0]} m={m.stone} />
       <RoundedBox args={[9, 0.1, 4.5]} radius={0.05} position={[0, 0.31, -0.6]} material={water} />
       {[-3, -1.5, 0, 1.5, 3].map((x) => <B key={x} s={[0.8, 0.25, 1.9]} p={[x, 0.42, 3.1]} m={m.fabric} />)}
-      <Html position={[5.5, 1.2, -4]} zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
+      {(!selected || selected === "piscina") && <Html position={[5.5, 1.2, -4]} zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
         <button type="button" onClick={() => onPick("piscina")} className={`hs hs-r ${selected === "piscina" ? "on" : ""}`} aria-label="Piscina, uso libre">
           <span className="hs-n">06</span><span className="hs-t">Piscina</span>
         </button>
-      </Html>
+      </Html>}
     </group>
   );
 }
