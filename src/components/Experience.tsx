@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import ChatPanel from "./ChatPanel";
+import PhotoStage, { loadManifest, type Manifest } from "./PhotoStage";
 import { FEES, SPACES } from "@/lib/rules";
 import { UI_SPACES, uiSpace, type UiSpaceId } from "@/lib/spaces-ui";
 
@@ -21,6 +22,12 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
   const [avail, setAvail] = useState<Avail | null>(null);
   const [floorMenu, setFloorMenu] = useState(false);
+  // Si hay imágenes en /public/renders se usa el visor fotorrealista; si no, el edificio 3D.
+  const [photos, setPhotos] = useState<Manifest | null | undefined>(undefined);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("modo") === "3d") { setPhotos(null); return; }
+    loadManifest().then(setPhotos);
+  }, []);
 
   useEffect(() => {
     const load = () => fetch("/api/availability").then((r) => r.json()).then(setAvail).catch(() => {});
@@ -48,7 +55,11 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
   return (
     <>
       <section className="hero" id="edificio" aria-label="Edificio Playa Serena en 3D">
-        <div className="canvas"><Tower3D t={t} selected={sel} onPick={(id) => setSel((c) => (c === id ? null : id))} /></div>
+        <div className="canvas">
+          {photos === undefined ? <div className="loading"><span>Cargando edificio…</span></div>
+            : photos ? <PhotoStage m={photos} t={t} selected={sel} onPick={(id) => setSel((c) => (c === id ? null : id))} />
+            : <Tower3D t={t} selected={sel} onPick={(id) => setSel((c) => (c === id ? null : id))} />}
+        </div>
         <div className="shade" aria-hidden />
 
         <header className="top">

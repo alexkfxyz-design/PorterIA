@@ -1,0 +1,32 @@
+{
+  "exterior": { "day": "fachada-dia.jpg", "night": "fachada-noche.jpg" },
+  "hotspots": {
+    "terraza": { "x": 58, "y": 14 },
+    "quincho": { "x": 50, "y": 22 },
+    "bar": { "x": 66, "y": 22 },
+    "lounge": { "x": 50, "y": 33 },
+    "kitchen": { "x": 66, "y": 38 },
+    "piscina": { "x": 74, "y": 82 }
+  },
+  "cuts": {
+    "terraza": { "day": "corte-terraza.jpg", "night": "corte-terraza-noche.jpg", "rooms": [
+      { "n": "01", "name": "Pérgola", "sub": "Mesa para 12 bajo luces colgantes", "img": "amb-terraza.jpg", "x": 45, "y": 45 },
+      { "n": "02", "name": "Mirador", "sub": "Vista al Pacífico", "x": 70, "y": 35 } ] },
+    "quincho": { "day": "corte-piso13.jpg", "night": "corte-piso13-noche.jpg", "rooms": [
+      { "n": "01", "name": "Parrillas", "sub": "Dos quinchos a carbón", "img": "amb-quinchos.jpg", "x": 30, "y": 35 },
+      { "n": "02", "name": "Mesas largas", "sub": "Hasta 20 personas", "x": 35, "y": 60 },
+      { "n": "03", "name": "Bar", "sub": "Barra y mesas altas", "img": "amb-bar.jpg", "x": 68, "y": 45 } ] },
+    "bar": { "day": "corte-piso13.jpg", "night": "corte-piso13-noche.jpg", "rooms": [
+      { "n": "01", "name": "Barra", "sub": "Barra iluminada y taburetes", "img": "amb-bar.jpg", "x": 68, "y": 40 },
+      { "n": "02", "name": "Mesas altas", "sub": "Hasta 20 personas", "x": 70, "y": 65 },
+      { "n": "03", "name": "Quinchos", "sub": "Al lado, mismo piso", "img": "amb-quinchos.jpg", "x": 30, "y": 40 } ] },
+    "lounge": { "day": "corte-piso10.jpg", "night": "corte-piso10-noche.jpg", "rooms": [
+      { "n": "01", "name": "Sofás", "sub": "Living para 16 personas", "img": "amb-lounge.jpg", "x": 60, "y": 55 },
+      { "n": "02", "name": "Barra", "sub": "Barra de madera con vinoteca", "x": 30, "y": 35 } ] },
+    "kitchen": { "day": "corte-piso9.jpg", "night": "corte-piso9-noche.jpg", "rooms": [
+      { "n": "01", "name": "Isla de cocina", "sub": "Cocina abierta equipada", "img": "amb-kitchen.jpg", "x": 35, "y": 40 },
+      { "n": "02", "name": "Comedor", "sub": "Mesa para 20 personas", "x": 62, "y": 58 } ] },
+    "piscina": { "day": "corte-piscina.jpg", "night": "corte-piscina-noche.jpg", "rooms": [
+      { "n": "01", "name": "Piscina", "sub": "Uso libre, no se reserva", "img": "amb-piscina.jpg", "x": 50, "y": 50 } ] }
+  }
+}
