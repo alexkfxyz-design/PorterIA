@@ -8,8 +8,10 @@ import { UI_SPACES, type UiSpaceId } from "@/lib/spaces-ui";
 
 type Pt = { x: number; y: number };
 type Room = Pt & { n: string; name: string; sub?: string; img?: string };
-type Cut = { day: string; night?: string; rooms?: Room[] };
+type Cut = { day: string; night?: string; rooms?: Room[]; focus?: Pt & { s: number } };
 export type Manifest = {
+  /** ancho/alto de las imágenes (3:4 = 0.75, 16:9 = 1.78) */
+  aspect?: number;
   exterior: { day: string; night?: string };
   hotspots: Partial<Record<UiSpaceId, Pt>>;
   cuts: Partial<Record<UiSpaceId, Cut>>;
@@ -60,29 +62,31 @@ export default function PhotoStage({ m, t, selected, onPick }: { m: Manifest; t:
   useEffect(() => { setRoom(null); }, [selected]);
 
   const cut = selected ? m.cuts[selected] : undefined;
-  const focus = selected ? m.hotspots[selected] : undefined;
   const zoomed = !!(selected && cut);
+  const f = cut?.focus ?? { x: 50, y: 50, s: 1 };
+  const ar = m.aspect ?? 16 / 9;
 
   // modo edición: clic en la imagen muestra x,y en % para copiarlos al manifest
-  const pick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const pick = (e: React.MouseEvent<HTMLDivElement>, inCut = false) => {
     if (!edit) return;
     const r = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width) * 100, y = ((e.clientY - r.top) / r.height) * 100;
+    let x = ((e.clientX - r.left) / r.width) * 100, y = ((e.clientY - r.top) / r.height) * 100;
+    if (inCut) { x = f.x + (x - 50) / f.s; y = f.y + (y - 50) / f.s; } // a coordenadas de la imagen
     const v = `{ "x": ${x.toFixed(1)}, "y": ${y.toFixed(1)} }`;
     setMark(v); navigator.clipboard?.writeText(v).catch(() => {});
   };
 
   return (
-    <div className="ph" aria-hidden={false}>
+    <div className="ph" style={{ ["--ar" as string]: ar }}>
+      <div className="ph-bg" aria-hidden><DayNight day={m.exterior.day} night={m.exterior.night} t={t} /></div>
       {/* fachada */}
-      <motion.div className="ph-frame" onClick={pick}
-        animate={zoomed && focus ? { scale: 2.4, opacity: 0, filter: "blur(6px)" } : { scale: 1, opacity: 1, filter: "blur(0px)" }}
-        style={{ transformOrigin: focus ? `${focus.x}% ${focus.y}%` : "50% 50%" }}
-        transition={{ duration: 1.1, ease: [0.65, 0, 0.35, 1] }}>
+      <div className="ph-frame" onClick={(e) => pick(e)}><motion.div className="ph-fill"
+        animate={zoomed ? { opacity: 0, transition: { duration: 0.9, delay: 0.3 } } : { opacity: 1, transition: { duration: 0.6 } }}
+>
         <div className="ph-kb"><DayNight day={m.exterior.day} night={m.exterior.night} t={t} /></div>
         {UI_SPACES.map((s) => {
           const p = m.hotspots[s.id]; if (!p) return null;
-          const left = p.x > 55;
+          const left = p.x < 45;
           return (
             <button key={s.id} type="button" className={`hs ${left ? "hs-l" : "hs-r"} ph-hs ${selected === s.id ? "on" : ""}`}
               style={{ left: `${p.x}%`, top: `${p.y}%`, visibility: selected ? "hidden" : "visible" }}
@@ -91,20 +95,25 @@ export default function PhotoStage({ m, t, selected, onPick }: { m: Manifest; t:
             </button>
           );
         })}
-      </motion.div>
+      </motion.div></div>
 
       {/* corte del piso elegido */}
       <AnimatePresence>
         {zoomed && cut && (
-          <motion.div key={selected} className="ph-frame" onClick={pick}
-            initial={{ opacity: 0, scale: 1.12 }} animate={{ opacity: 1, scale: 1, transition: { duration: 1.1, delay: 0.35, ease: [0.22, 1, 0.36, 1] } }}
-            exit={{ opacity: 0, scale: 1.06, transition: { duration: 0.6 } }}>
-            <DayNight day={cut.day} night={cut.night} t={t} />
-            {cut.rooms?.map((r) => (
-              <button key={r.n} type="button" className="ph-pt" style={{ left: `${r.x}%`, top: `${r.y}%` }}
+          <motion.div key={selected} className="ph-frame ph-cut" onClick={(e) => pick(e, true)}
+            initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.9 } }}
+            exit={{ opacity: 0, transition: { duration: 0.6 } }}>
+            <motion.div className="ph-fill" style={{ transformOrigin: `${f.x}% ${f.y}%` }}
+              initial={{ x: 0, y: 0, scale: 1 }}
+              animate={{ x: `${50 - f.x}%`, y: `${50 - f.y}%`, scale: f.s, transition: { duration: 1.8, delay: 0.6, ease: [0.65, 0, 0.35, 1] } }}>
+              <DayNight day={cut.day} night={cut.night} t={t} />
+            </motion.div>
+            {cut.rooms?.map((r, i) => (
+              <motion.button key={r.n} type="button" className="ph-pt" style={{ left: `${50 + (r.x - f.x) * f.s}%`, top: `${50 + (r.y - f.y) * f.s}%`, x: "-50%", y: "-50%" }}
+                initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1, transition: { delay: 1.9 + i * 0.12 } }}
                 onClick={(e) => { e.stopPropagation(); setRoom(r); }} aria-label={r.name}>
                 <span>{r.n}</span><em>{r.name}</em>
-              </button>
+              </motion.button>
             ))}
           </motion.div>
         )}
