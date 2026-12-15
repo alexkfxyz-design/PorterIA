@@ -1,6 +1,8 @@
-// Cerebro del conserje: Claude con herramientas que leen y escriben en la base de datos.
+// Cerebro del conserje: un modelo de lenguaje con herramientas que leen y escriben en la base de datos.
+// Proveedor: Gemini (nivel gratis de Google AI Studio) o Claude, según AI_PROVIDER / claves presentes.
 // Las reglas duras (horarios, aforo, 6 horas, choques) se validan en código, no en el prompt.
 import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, type Content } from "@google/genai";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { BetaMessageParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { z } from "zod/v4";
@@ -11,8 +13,30 @@ import {
 } from "./rules";
 import type { Resident } from "./types";
 
-const client = new Anthropic();
-export const MODEL = "claude-opus-5-5";
+export const CLAUDE_MODEL = "claude-opus-5-5";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+
+export function provider(): "gemini" | "claude" {
+  const p = process.env.AI_PROVIDER;
+  if (p === "gemini" || p === "claude") return p;
+  return process.env.GEMINI_API_KEY ? "gemini" : "claude";
+}
+
+let _claude: Anthropic | null = null;
+let _gemini: GoogleGenAI | null = null;
+const claude = () => (_claude ??= new Anthropic());
+const gemini = () => (_gemini ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
+
+// Definición de herramienta independiente del proveedor.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ToolDef<S extends z.ZodObject<any> = z.ZodObject<any>> = {
+  name: string;
+  description: string;
+  inputSchema: S;
+  run: (input: z.infer<S>) => Promise<string> | string;
+};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const tool = <S extends z.ZodObject<any>>(t: ToolDef<S>) => t as unknown as ToolDef;
 
 const spaceEnum = z.enum(SPACES.map((s) => s.id) as [SpaceId, ...SpaceId[]]);
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Fecha YYYY-MM-DD en hora local del edificio");
@@ -52,12 +76,12 @@ Cómo trabajas:
 
 ${rulesText()}`;
 
-export function makeTools(phone: string, resident: Resident | null) {
+export function makeTools(phone: string, resident: Resident | null): ToolDef[] {
   const db = store();
   const mine = async () => (await db.listReservations(todayLocal())).filter((r) => r.phone === phone && r.status !== "cancelada");
 
   return [
-    betaZodTool({
+    tool({
       name: "consultar_disponibilidad",
       description: "Horarios libres de un espacio (o de todos si se omite) para una fecha.",
       inputSchema: z.object({ fecha: dateStr, espacio: spaceEnum.optional() }),
@@ -72,7 +96,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         return `${niceDate(fecha)} · horario de uso ${hh(r.open)}-${hh(r.close)}, moderar ruido desde ${hh(r.quiet)}\n${lines.join("\n")}`;
       },
     }),
-    betaZodTool({
+    tool({
       name: "crear_reserva",
       description: "Crea una solicitud de reserva (queda pendiente de pago). Úsala solo después de que el residente confirme el resumen.",
       inputSchema: z.object({
@@ -97,7 +121,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         return `OK reserva ${r.code}: ${spaceById(r.space)!.name}, ${niceDate(r.date)} ${hh(r.start)}-${hh(r.end)}, ${r.people} personas, ${r.eventType}. Estado: pendiente de pago. Tarifa ${fee.fee}, garantía ${fee.deposit}. Ruido moderado desde ${hh(dayRules(r.date).quiet)}.`;
       },
     }),
-    betaZodTool({
+    tool({
       name: "mis_solicitudes",
       description: "Reservas próximas y reportes de averías del residente que escribe.",
       inputSchema: z.object({}),
@@ -110,7 +134,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         });
       },
     }),
-    betaZodTool({
+    tool({
       name: "registrar_comprobante",
       description: "Marca que el residente envió el comprobante de transferencia de una reserva pendiente de pago.",
       inputSchema: z.object({ codigo_reserva: z.string().optional().describe("Ej. R-2046; si se omite, la última pendiente") }),
@@ -122,7 +146,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         return `OK ${r.code} quedó en revisión de la administración.`;
       },
     }),
-    betaZodTool({
+    tool({
       name: "cancelar_reserva",
       description: "Cancela una reserva del residente. Pide confirmación antes de usarla.",
       inputSchema: z.object({ codigo_reserva: z.string() }),
@@ -133,7 +157,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         return `OK ${r.code} cancelada; el horario quedó libre.`;
       },
     }),
-    betaZodTool({
+    tool({
       name: "reportar_averia",
       description: "Registra una avería o problema de mantención.",
       inputSchema: z.object({
@@ -152,7 +176,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         return `OK ticket ${t.code} creado (${t.category}, urgencia ${t.urgency}).${i.area_comun ? " La administración coordina la reparación." : " Ofrece agendar la visita técnica."}`;
       },
     }),
-    betaZodTool({
+    tool({
       name: "agendar_visita_tecnica",
       description: "Agenda la visita del técnico para un ticket del residente, en bloque am (09-12) o pm (14-18).",
       inputSchema: z.object({ codigo_ticket: z.string(), fecha: dateStr, bloque: z.enum(["am", "pm"]) }),
@@ -167,7 +191,7 @@ export function makeTools(phone: string, resident: Resident | null) {
         return `OK visita para ${t.code}: ${niceDate(fecha)}, ${REPAIR_BLOCKS[bloque]}.`;
       },
     }),
-    betaZodTool({
+    tool({
       name: "registrar_residente",
       description: "Registra a quien escribe desde un número desconocido. Queda pendiente de validación.",
       inputSchema: z.object({ nombre: z.string().min(3).max(80), departamento: z.string().min(1).max(10), tipo: z.enum(["copropietario", "arrendatario"]) }),
@@ -208,19 +232,8 @@ export async function answer(phone: string, text: string, profileName?: string):
 
   let reply = "";
   try {
-    const final = await client.beta.messages.toolRunner({
-      model: MODEL,
-      max_tokens: 4000,
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      output_config: { effort: "low" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      tools: makeTools(phone, resident),
-      messages,
-      max_iterations: 8,
-    });
-    if (final.stop_reason === "refusal") reply = "Disculpa, no puedo ayudarte con eso por aquí. Si necesitas algo del edificio, cuéntame.";
-    else reply = final.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
+    const tools = makeTools(phone, resident);
+    reply = provider() === "gemini" ? await runGemini(messages, tools) : await runClaude(messages, tools);
   } catch (e) {
     console.error("agent error", e);
     reply = "Tuve un problema técnico para responderte. Inténtalo de nuevo en un momento, o escribe a conserjería.";
@@ -229,4 +242,54 @@ export async function answer(phone: string, text: string, profileName?: string):
   const now = Date.now();
   await db.appendTurns(phone, [{ role: "user", text, at: now }, { role: "assistant", text: reply, at: now }], resident?.name ?? profileName);
   return reply;
+}
+
+
+async function runClaude(messages: BetaMessageParam[], tools: ToolDef[]): Promise<string> {
+  const final = await claude().beta.messages.toolRunner({
+    model: CLAUDE_MODEL,
+    max_tokens: 4000,
+    system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+    output_config: { effort: "low" },
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    tools: tools.map((t) => betaZodTool(t)),
+    messages,
+    max_iterations: 8,
+  });
+  if (final.stop_reason === "refusal") return "Disculpa, no puedo ayudarte con eso por aquí. Si necesitas algo del edificio, cuéntame.";
+  return final.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
+}
+
+async function runGemini(messages: BetaMessageParam[], tools: ToolDef[]): Promise<string> {
+  const contents: Content[] = messages.map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: typeof m.content === "string" ? m.content : "" }],
+  }));
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const config = {
+    systemInstruction: SYSTEM,
+    tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: z.toJSONSchema(t.inputSchema) })) }],
+    automaticFunctionCalling: { disable: true },
+  };
+  for (let i = 0; i < 8; i++) {
+    const res = await gemini().models.generateContent({ model: GEMINI_MODEL, contents, config });
+    const calls = res.functionCalls ?? [];
+    if (!calls.length) return (res.text ?? "").trim();
+    // Se devuelve el turno del modelo completo (incluye las firmas de pensamiento que Gemini exige).
+    const modelTurn = res.candidates?.[0]?.content;
+    if (modelTurn) contents.push(modelTurn);
+    const parts = await Promise.all(calls.map(async (c) => {
+      const t = c.name ? byName.get(c.name) : undefined;
+      let result: string;
+      if (!t) result = `ERROR: herramienta desconocida ${c.name}`;
+      else {
+        const parsed = t.inputSchema.safeParse(c.args ?? {});
+        result = parsed.success ? await t.run(parsed.data) : `ERROR: datos inválidos: ${parsed.error.message}`;
+      }
+      return { functionResponse: { id: c.id, name: c.name, response: { result } } };
+    }));
+    contents.push({ role: "user", parts });
+  }
+  return "";
 }

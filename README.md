@@ -10,7 +10,7 @@ Incluye un sitio con la torre en 3D y un panel de administración.
 |---|---|
 | Sitio 3D (torre, día/noche, pisos que se abren, chat de prueba) | `src/components/Experience.tsx`, `Tower3D.tsx`, `ChatPanel.tsx` |
 | Panel de administración (`/admin`) | `src/components/Admin.tsx`, `src/app/api/admin/*` |
-| Agente (Claude + herramientas) | `src/lib/agent.ts` |
+| Agente (Gemini gratis o Claude, con herramientas) | `src/lib/agent.ts` |
 | Reglas del edificio (horarios, aforos, tarifas, 6 h máx.) | `src/lib/rules.ts` |
 | Datos (Firestore; memoria local si no hay Firebase) | `src/lib/db.ts` |
 | Webhook de WhatsApp | `src/app/api/whatsapp/route.ts` |
@@ -22,7 +22,7 @@ el aforo, pase de 6 horas o quede fuera del horario del día.
 
 ```bash
 npm install
-cp .env.example .env.local   # completa al menos ANTHROPIC_API_KEY
+cp .env.example .env.local   # completa al menos GEMINI_API_KEY (gratis) o ANTHROPIC_API_KEY
 npm run dev
 ```
 
