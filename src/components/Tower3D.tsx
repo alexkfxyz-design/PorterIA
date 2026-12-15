@@ -46,6 +46,7 @@ function EnvDriver({ t }: { t: number }) {
 
 function Lights() {
   const env = useEnv();
+  const mats = useMats();
   const sun = useRef<THREE.DirectionalLight>(null), hemi = useRef<THREE.HemisphereLight>(null), moon = useRef<THREE.DirectionalLight>(null);
   const warm = useMemo(() => new THREE.Color("#ffd2a1"), []), white = useMemo(() => new THREE.Color("#fff6ea"), []);
   useFrame(() => {
@@ -57,6 +58,8 @@ function Lights() {
     }
     if (hemi.current) hemi.current.intensity = lerp(1.25, 0.18, n);
     if (moon.current) moon.current.intensity = lerp(0, 0.5, THREE.MathUtils.smoothstep(n, 0.6, 1));
+    const glowAmt = THREE.MathUtils.smoothstep(n, 0.3, 0.8);
+    mats.interiors.forEach((mt, i) => { mt.emissiveIntensity = 0.06 + glowAmt * (0.55 + i * 0.18); });
   });
   return (
     <>
@@ -132,7 +135,11 @@ function useMaterials() {
     const green = new THREE.MeshStandardMaterial({ color: "#3d6b4a", roughness: 0.8 });
     const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc983").multiplyScalar(3), toneMapped: false });
     const ember = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff7a3d").multiplyScalar(2.5), toneMapped: false });
-    return { concrete, bronze, glass, rail, wood, stone, fabric, dark, green, glow, ember };
+    // núcleos interiores cálidos: se ven a través del vidrio y se encienden al atardecer
+    const interiors = ["#ffb36b", "#ffc98a", "#f7a35c"].map((c) => new THREE.MeshStandardMaterial({ color: "#3b2d22", roughness: 0.8, emissive: new THREE.Color(c), emissiveIntensity: 0.05 }));
+    const marble = new THREE.MeshStandardMaterial({ color: "#efe8de", roughness: 0.25, metalness: 0.05 });
+    const wall = new THREE.MeshStandardMaterial({ color: "#5a4030", roughness: 0.55 });
+    return { interiors, marble, wall, concrete, bronze, glass, rail, wood, stone, fabric, dark, green, glow, ember };
   }, []);
 }
 type Mats = ReturnType<typeof useMaterials>;
@@ -285,12 +292,12 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
   const fade = useMemo(() => ({ v: 1 }), []);
   useFrame((_, dt) => {
     if (!g.current) return;
-    const lift = selFloor && n > selFloor ? 10 + (n - selFloor) * 0.35 : 0;
+    const lift = selFloor && n > selFloor ? 38 + (n - selFloor) * 0.6 : 0;
     const y0 = g.current.position.y;
     g.current.position.y = damp(y0, floorY(n) + lift, 3.5, dt);
     if (Math.abs(g.current.position.y - y0) > 1e-3) env.dirty = true;
     const isSel = selFloor === n;
-    fade.v = damp(fade.v, isSel ? 0.12 : selFloor && n > selFloor ? 0.3 : 0.88, 3, dt);
+    fade.v = damp(fade.v, isSel ? 0.08 : selFloor && n > selFloor ? 0.15 : 0.82, 3, dt);
     glass.opacity = fade.v;
     glass.envMapIntensity = lerp(1.6, 0.35, env.night);
   });
@@ -301,12 +308,38 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
       {/* baranda de vidrio del balcón */}
       <mesh position={[0, 0.5, D / 2 + 0.33]} material={m.rail}><planeGeometry args={[W + 0.6, 0.55]} /></mesh>
       {selFloor !== n && <Fins />}
+      {!amen && <mesh position={[0, 0.22 + (FH - 0.22) / 2, 0]} material={m.interiors[n % 3]}><boxGeometry args={[W - 0.9, FH - 0.3, D - 0.9]} /></mesh>}
       <WindowLights n={n} amenity={!!amen} />
       {amen?.map((id) => <Furniture key={id} id={id} />)}
-      {amen && <B s={[W - 0.4, 0.02, D - 0.4]} p={[0, 0.235, 0]} m={m.stone} />}
-      {amen?.map((id) => <Hotspot key={id} id={id} onPick={onPick} active={selected === id} hidden={!!selected && selected !== id} />)}
+      {amen && <B s={[W - 0.4, 0.02, D - 0.4]} p={[0, 0.235, 0]} m={m.marble} />}
+      {amen && <Partitions split={amen.length > 1} />}
+      {amen?.map((id) => <Hotspot key={id} id={id} onPick={onPick} active={selected === id} hidden={!!selected} />)}
     </group>
   );
+}
+
+// muros interiores bajos de madera que ordenan la planta (como un plano, pero en 3D)
+function Partitions({ split }: { split: boolean }) {
+  const m = useMats();
+  return (
+    <group position={[0, 0.22, 0]}>
+      {split && <B s={[0.12, 1.25, D - 3.2]} p={[0, 0.62, -1.4]} m={m.wall} />}
+      <B s={[2.4, 1.3, 1.6]} p={[split ? 0 : -W / 2 + 1.6, 0.65, -D / 2 + 1.1]} m={m.concrete} />
+    </group>
+  );
+}
+
+// una sola luz cálida que viaja al piso elegido (siempre montada: cambiar el número de luces recompila shaders)
+function SelectedLight({ selected }: { selected: UiSpaceId | null }) {
+  const ref = useRef<THREE.PointLight>(null);
+  const sel = UI_SPACES.find((s) => s.id === selected);
+  const f = sel && sel.floor >= 1 && sel.floor <= FLOORS ? sel.floor : null;
+  useFrame((_, dt) => {
+    const l = ref.current; if (!l) return;
+    if (f) l.position.set(selected === "bar" ? 3.5 : selected === "quincho" ? -3.5 : 0, floorY(f) + 3.2, 1);
+    l.intensity = damp(l.intensity, f ? 60 : 0, 3, dt);
+  });
+  return <pointLight ref={ref} color="#ffc98f" intensity={0} distance={16} decay={2} />;
 }
 
 // ---------- marcador clicable ----------
@@ -337,7 +370,7 @@ function Roof({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
   useFrame((_, dt) => {
     if (!g.current) return;
     const y0 = g.current.position.y;
-    g.current.position.y = damp(y0, ROOF + (selFloor ? 10 + (FLOORS + 1 - selFloor) * 0.35 : 0), 3.5, dt);
+    g.current.position.y = damp(y0, ROOF + (selFloor ? 38 + (FLOORS + 1 - selFloor) * 0.6 : 0), 3.5, dt);
     if (Math.abs(g.current.position.y - y0) > 1e-3) env.dirty = true;
   });
   return (
@@ -356,7 +389,7 @@ function Roof({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
       {[[-6.3, -4.3], [6.3, -4.3], [-6.3, 4.3], [6.3, 4.3]].map(([x, z]) => (
         <group key={`${x}${z}`}><B s={[0.9, 0.6, 0.9]} p={[x, 0.6, z]} m={m.concrete} /><mesh position={[x, 1.25, z]} material={m.green} castShadow><sphereGeometry args={[0.6, 16, 12]} /></mesh></group>
       ))}
-      <Hotspot id="terraza" onPick={onPick} active={selected === "terraza"} hidden={!!selected && selected !== "terraza"} />
+      <Hotspot id="terraza" onPick={onPick} active={selected === "terraza"} hidden={!!selected} />
     </group>
   );
 }
@@ -387,7 +420,7 @@ function Pool({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
       <B s={[12, 0.3, 9]} p={[0, 0.15, 0]} m={m.stone} />
       <RoundedBox args={[9, 0.1, 4.5]} radius={0.05} position={[0, 0.31, -0.6]} material={water} />
       {[-3, -1.5, 0, 1.5, 3].map((x) => <B key={x} s={[0.8, 0.25, 1.9]} p={[x, 0.42, 3.1]} m={m.fabric} />)}
-      <Html position={[5.5, 1.2, -4]} zIndexRange={[20, 0]} style={{ pointerEvents: "none", visibility: !selected || selected === "piscina" ? "visible" : "hidden" }}>
+      <Html position={[5.5, 1.2, -4]} zIndexRange={[20, 0]} style={{ pointerEvents: "none", visibility: !selected ? "visible" : "hidden" }}>
         <button type="button" onClick={() => onPick("piscina")} className={`hs hs-r ${selected === "piscina" ? "on" : ""}`} aria-label="Piscina, uso libre">
           <span className="hs-n">06</span><span className="hs-t">Piscina</span>
         </button>
@@ -466,7 +499,8 @@ function viewFor(id: UiSpaceId | null) {
   if (VIEWS[id]) return VIEWS[id];
   const f = UI_SPACES.find((s) => s.id === id)!.floor, y = floorY(f);
   const x = id === "bar" ? 5 : id === "quincho" ? -5 : 0;
-  return [x + 17, y + 11, 23, x * 0.4, y + 0.4, 0] as [number, number, number, number, number, number];
+  // vista cenital oblicua, con el piso corrido a la derecha para dejar espacio a la ficha
+  return [x * 0.5 + 4, y + 30, 21, x * 0.5 - 5, y, 0] as [number, number, number, number, number, number];
 }
 function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boolean }) {
   const ref = useRef<CameraControls>(null);
@@ -560,6 +594,7 @@ export default function Tower3D({ t, selected, onPick }: { t: number; selected: 
           <Pool selected={selected} onPick={onPick} />
           <Palm p={[-13, 0, 12]} s={1.1} /><Palm p={[-18, 0, 3]} s={0.9} r={1} /><Palm p={[-15, 0, -6]} s={1} r={2.4} />
           <Palm p={[25, 0, 15]} s={1.05} r={0.5} /><Palm p={[27, 0, 1]} s={0.85} r={1.7} /><Palm p={[9, 0, -9]} s={0.9} r={0.9} />
+          <SelectedLight selected={selected} />
           <CameraRig selected={selected} intro={intro.current} />
           {!lite && !dbg.includes("nofx") && <EffectComposer multisampling={dpr < 1.3 ? 2 : 0}>
             <Bloom mipmapBlur intensity={0.9} luminanceThreshold={1.1} luminanceSmoothing={0.15} levels={5} resolutionScale={0.5} />
