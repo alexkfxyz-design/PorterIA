@@ -1,7 +1,7 @@
 "use client";
 // Torre 3D del Edificio Playa Serena: ciclo día/noche, pisos que se levantan para mostrar
 // cada área común y cámara cinematográfica. Todo es geometría procedural (sin modelos externos).
-import { AdaptiveDpr, CameraControls, Environment, Html, Lightformer, PerformanceMonitor, RoundedBox, Sky, Stars } from "@react-three/drei";
+import { CameraControls, Environment, Html, Lightformer, RoundedBox, Stars } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -37,8 +37,8 @@ function EnvDriver({ t }: { t: number }) {
     env.sun.set(Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)).multiplyScalar(100);
     if (scene.fog instanceof THREE.Fog) {
       const c = scene.fog.color;
-      if (n < 0.6) c.copy(fogDay).lerp(fogDusk, THREE.MathUtils.smoothstep(n, 0.2, 0.6));
-      else c.copy(fogDusk).lerp(fogNight, THREE.MathUtils.smoothstep(n, 0.6, 0.95));
+      if (n < 0.7) c.copy(fogDay).lerp(fogDusk, THREE.MathUtils.smoothstep(n, 0.35, 0.7));
+      else c.copy(fogDusk).lerp(fogNight, THREE.MathUtils.smoothstep(n, 0.7, 0.97));
     }
   });
   return null;
@@ -68,27 +68,52 @@ function Lights() {
   );
 }
 
+// Cielo en degradado (barato: un solo cálculo por píxel) con halo del sol; reemplaza el Sky atmosférico.
+const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const SKY_FRAG = `uniform vec3 top; uniform vec3 horizon; uniform vec3 glow; uniform vec3 sunDir; uniform float glowAmt;
+varying vec3 vDir;
+void main(){
+  vec3 d = normalize(vDir);
+  float h = clamp(d.y, -0.2, 1.0);
+  vec3 col = mix(horizon, top, pow(smoothstep(-0.02, 0.55, h), 0.75));
+  float s = max(dot(d, normalize(sunDir)), 0.0);
+  col += glow * (pow(s, 12.0) * 0.55 + pow(s, 400.0) * 2.0) * glowAmt;
+  col = mix(col, horizon, smoothstep(0.0, -0.2, h));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
 function SkyDome() {
   const env = useEnv();
-  const sky = useRef<THREE.Mesh>(null);
   const stars = useRef<THREE.Points>(null);
+  const k = useMemo(() => ({
+    topDay: new THREE.Color("#4f8fd0"), topDusk: new THREE.Color("#3e4f80"), topNight: new THREE.Color("#040915"),
+    horDay: new THREE.Color("#d9e8f1"), horDusk: new THREE.Color("#f0b088"), horNight: new THREE.Color("#141d33"),
+    glowDay: new THREE.Color("#fff4dc"), glowDusk: new THREE.Color("#ff9a55"),
+  }), []);
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, glowAmt: { value: 1 } },
+  }), []);
   useFrame(() => {
-    const m = sky.current?.material as THREE.ShaderMaterial | undefined;
-    if (m?.uniforms) {
-      m.uniforms.sunPosition.value.copy(env.sun);
-      m.uniforms.rayleigh.value = lerp(0.9, 2.2, env.night);
-      m.uniforms.turbidity.value = lerp(2.2, 6, env.night);
-    }
+    const n = env.night, u = mat.uniforms;
+    const a = THREE.MathUtils.smoothstep(n, 0.35, 0.7), b = THREE.MathUtils.smoothstep(n, 0.7, 0.97);
+    (u.top.value as THREE.Color).copy(k.topDay).lerp(k.topDusk, a).lerp(k.topNight, b);
+    (u.horizon.value as THREE.Color).copy(k.horDay).lerp(k.horDusk, a).lerp(k.horNight, b);
+    (u.glow.value as THREE.Color).copy(k.glowDay).lerp(k.glowDusk, a);
+    (u.sunDir.value as THREE.Vector3).copy(env.sun);
+    u.glowAmt.value = 1 - b;
     if (stars.current) {
-      const mat = stars.current.material as THREE.PointsMaterial;
-      mat.transparent = true;
-      mat.opacity = THREE.MathUtils.smoothstep(env.night, 0.7, 1);
+      const m = stars.current.material as THREE.PointsMaterial;
+      m.transparent = true;
+      m.opacity = THREE.MathUtils.smoothstep(n, 0.7, 1);
+      stars.current.visible = m.opacity > 0.01;
     }
   });
   return (
     <>
-      <Sky ref={sky as never} distance={4000} mieCoefficient={0.0035} mieDirectionalG={0.8} />
-      <Stars ref={stars as never} radius={300} depth={60} count={2500} factor={4} fade speed={0.4} />
+      <mesh material={mat} renderOrder={-1} frustumCulled={false}><sphereGeometry args={[1500, 32, 16]} /></mesh>
+      <Stars ref={stars as never} radius={300} depth={60} count={1500} factor={4} fade speed={0.4} />
     </>
   );
 }
@@ -286,7 +311,7 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
 
 // ---------- marcador clicable ----------
 function Hotspot({ id, onPick, active, hidden }: { id: UiSpaceId; onPick: (id: UiSpaceId) => void; active: boolean; hidden?: boolean }) {
-  if (hidden) return null;
+  // El Html se mantiene montado y solo se oculta: desmontarlo durante un render de React rompía el DOM.
   const s = UI_SPACES.find((x) => x.id === id)!;
   const pos: Record<string, [number, number, number]> = {
     kitchen: [W / 2 + 0.3, 0.8, D / 2], lounge: [-W / 2 - 0.3, 0.8, D / 2], quincho: [-W / 2 - 0.3, 0.8, D / 2],
@@ -294,7 +319,7 @@ function Hotspot({ id, onPick, active, hidden }: { id: UiSpaceId; onPick: (id: U
   };
   const left = pos[id][0] < 0;
   return (
-    <Html position={pos[id]} center={false} zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
+    <Html position={pos[id]} center={false} zIndexRange={[20, 0]} style={{ pointerEvents: "none", visibility: hidden ? "hidden" : "visible" }}>
       <button type="button" onClick={() => onPick(id)} className={`hs ${left ? "hs-l" : "hs-r"} ${active ? "on" : ""}`} aria-label={`${s.name}, piso ${s.floor}`}>
         <span className="hs-n">{s.n}</span><span className="hs-t">{s.name}</span>
       </button>
@@ -362,11 +387,11 @@ function Pool({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
       <B s={[12, 0.3, 9]} p={[0, 0.15, 0]} m={m.stone} />
       <RoundedBox args={[9, 0.1, 4.5]} radius={0.05} position={[0, 0.31, -0.6]} material={water} />
       {[-3, -1.5, 0, 1.5, 3].map((x) => <B key={x} s={[0.8, 0.25, 1.9]} p={[x, 0.42, 3.1]} m={m.fabric} />)}
-      {(!selected || selected === "piscina") && <Html position={[5.5, 1.2, -4]} zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
+      <Html position={[5.5, 1.2, -4]} zIndexRange={[20, 0]} style={{ pointerEvents: "none", visibility: !selected || selected === "piscina" ? "visible" : "hidden" }}>
         <button type="button" onClick={() => onPick("piscina")} className={`hs hs-r ${selected === "piscina" ? "on" : ""}`} aria-label="Piscina, uso libre">
           <span className="hs-n">06</span><span className="hs-t">Piscina</span>
         </button>
-      </Html>}
+      </Html>
     </group>
   );
 }
@@ -446,6 +471,7 @@ function viewFor(id: UiSpaceId | null) {
 function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boolean }) {
   const ref = useRef<CameraControls>(null);
   const idle = useRef(0);
+  const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
   useEffect(() => {
     const c = ref.current; if (!c) return;
     if (intro) { c.setLookAt(80, 5, 110, 0, 10, 0, false); }
@@ -455,7 +481,7 @@ function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boo
   useFrame((_, dt) => {
     const c = ref.current; if (!c) return;
     idle.current += dt;
-    if (!selected && idle.current > 4 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) c.rotate(dt * 0.035, 0, false);
+    if (!selected && idle.current > 4 && !reduced) c.rotate(dt * 0.035, 0, false);
   });
   return (
     <CameraControls ref={ref} makeDefault minDistance={8} maxDistance={140} maxPolarAngle={Math.PI / 2.05}
@@ -465,53 +491,80 @@ function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boo
 }
 
 // ---------- escena ----------
+// Mide los primeros segundos; si el equipo no llega a ~30 cuadros/s pasa UNA vez a modo liviano
+// (menos resolución, sin postproceso). Nunca vuelve atrás, para no recrear buffers en bucle.
+function FpsProbe({ onSlow }: { onSlow: () => void }) {
+  const st = useRef({ t: 0, n: 0, done: false });
+  useFrame((_, dt) => {
+    const s = st.current; if (s.done) return;
+    s.t += Math.min(dt, 0.5);
+    if (s.t < 2.5) return;
+    s.n++;
+    if (s.t >= 5.5) { s.done = true; if (s.n / (s.t - 2.5) < 30) onSlow(); }
+  });
+  return null;
+}
+
 // Las sombras solo se recalculan cuando algo se mueve (sol, pisos), no en cada cuadro.
 function ShadowGate() {
   const env = useEnv();
   const { gl } = useThree();
   useEffect(() => { gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = true; }, [gl]);
-  useFrame(() => { if (env.dirty) { gl.shadowMap.needsUpdate = true; env.dirty = false; } }, 1);
+  useFrame(() => { if (env.dirty) { gl.shadowMap.needsUpdate = true; env.dirty = false; } });
   return null;
 }
 
 export default function Tower3D({ t, selected, onPick }: { t: number; selected: UiSpaceId | null; onPick: (id: UiSpaceId) => void }) {
   const env = useMemo<Env>(() => ({ night: t, target: t, sun: new THREE.Vector3(0, 50, 50), dirty: true }), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [dpr, setDpr] = useState(1.5);
-  const [fx, setFx] = useState(true);
+  // Resolución fija según el tamaño de pantalla: tope de ~1,8 MP de píxeles renderizados.
+  // (Cambiarla en caliente recrea los buffers de postproceso: eso causaba tirones y pantallas negras.)
+  const [lite, setLite] = useState(false);
+  const [baseDpr] = useState(() => {
+    if (typeof window === "undefined") return 1;
+    const px = window.innerWidth * window.innerHeight;
+    return Math.max(0.6, Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1.8e6 / px)));
+  });
+  // Si el navegador pierde el contexto WebGL (GPU ocupada, pestaña en segundo plano), se recrea la escena.
+  const dpr = lite ? Math.max(0.5, baseDpr * 0.7) : baseDpr;
+  const [gen, setGen] = useState(0);
+  const dbg = typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("dbg") ?? "";
   const intro = useRef(true);
   useEffect(() => { intro.current = false; }, []);
   return (
-    <Canvas shadows dpr={dpr} performance={{ min: 0.6 }}
+    <Canvas key={gen} shadows={!dbg.includes("nosh")} dpr={dbg.includes("lowdpr") ? 0.5 : dpr}
+      onCreated={({ gl }) => {
+        const c = gl.domElement;
+        c.addEventListener("webglcontextlost", (e) => { e.preventDefault(); }, { once: true });
+        c.addEventListener("webglcontextrestored", () => setGen((g) => g + 1), { once: true });
+        (window as unknown as { __gl?: THREE.WebGLRenderer }).__gl = gl;
+      }}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.9 }}
       camera={{ position: [80, 5, 110], fov: 30, near: 0.5, far: 3000 }}>
-      <PerformanceMonitor onDecline={() => { setDpr(1); setFx(false); }} onIncline={() => setDpr(1.5)} flipflops={3} onFallback={() => { setDpr(1); setFx(false); }} />
-      <AdaptiveDpr />
       <ShadowGate />
+      <FpsProbe onSlow={() => setLite(true)} />
       <fog attach="fog" args={["#cfdce6", 140, 950]} />
       <EnvCtx.Provider value={env}>
         <MatProvider>
           <EnvDriver t={t} />
-          <SkyDome />
+          {!dbg.includes("nosky") && <SkyDome />}
           <Lights />
-          <Environment resolution={256} frames={1}>
+          {!dbg.includes("noenv") && <Environment resolution={256} frames={1}>
             <Lightformer form="rect" intensity={3} color="#ffd9b0" position={[20, 15, 30]} scale={[40, 20, 1]} />
             <Lightformer form="rect" intensity={1.5} color="#bcd7f2" position={[-30, 30, -20]} scale={[60, 30, 1]} />
             <Lightformer form="ring" intensity={4} color="#fff1d6" position={[0, 60, 0]} scale={20} />
-          </Environment>
+          </Environment>}
           <Ground />
           <Lobby />
-          {Array.from({ length: FLOORS }, (_, i) => <Floor key={i + 1} n={i + 1} selected={selected} onPick={onPick} />)}
+          {!dbg.includes("nofloor") && Array.from({ length: FLOORS }, (_, i) => <Floor key={i + 1} n={i + 1} selected={selected} onPick={onPick} />)}
           <Roof selected={selected} onPick={onPick} />
           <Pool selected={selected} onPick={onPick} />
           <Palm p={[-13, 0, 12]} s={1.1} /><Palm p={[-18, 0, 3]} s={0.9} r={1} /><Palm p={[-15, 0, -6]} s={1} r={2.4} />
           <Palm p={[25, 0, 15]} s={1.05} r={0.5} /><Palm p={[27, 0, 1]} s={0.85} r={1.7} /><Palm p={[9, 0, -9]} s={0.9} r={0.9} />
           <CameraRig selected={selected} intro={intro.current} />
-          {fx ? (
-            <EffectComposer multisampling={2}>
-              <Bloom mipmapBlur intensity={0.9} luminanceThreshold={1.1} luminanceSmoothing={0.15} levels={6} />
-              <Vignette offset={0.25} darkness={0.5} />
-            </EffectComposer>
-          ) : null}
+          {!lite && !dbg.includes("nofx") && <EffectComposer multisampling={dpr < 1.3 ? 2 : 0}>
+            <Bloom mipmapBlur intensity={0.9} luminanceThreshold={1.1} luminanceSmoothing={0.15} levels={5} resolutionScale={0.5} />
+            <Vignette offset={0.25} darkness={0.5} />
+          </EffectComposer>}
         </MatProvider>
       </EnvCtx.Provider>
     </Canvas>
