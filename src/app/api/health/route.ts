@@ -26,7 +26,7 @@ export async function GET() {
       out.firebase_proyecto = sa.project_id;
       if (process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID && process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID !== sa.project_id)
         out.aviso = `El proyecto de la cuenta de servicio (${sa.project_id}) no coincide con NEXT_PUBLIC_FIREBASE_PROJECT_ID (${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}).`;
-      await adminDb().collection("meta").doc("health").set({ at: Date.now() });
+      await adminDb().collection("meta").doc("counters").get(); // solo lectura
       out.firestore = "ok";
     } catch (e) {
       out.firestore = `error: ${friendlyError(e)}`;
