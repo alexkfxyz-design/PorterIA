@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { safe } from "@/lib/api";
 import { z } from "zod/v4";
 import { requireAdmin } from "@/lib/admin-auth";
 import { store } from "@/lib/db";
@@ -21,7 +22,7 @@ async function notify(phone: string, text: string) {
   await store().appendTurns(phone, [{ role: "assistant", text, at: Date.now() }]);
 }
 
-export async function POST(req: Request) {
+export const POST = safe(async (req: Request) => {
   if (!(await requireAdmin(req))) return NextResponse.json({ error: "no autorizado" }, { status: 401 });
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "datos inválidos" }, { status: 400 });
@@ -56,4 +57,4 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
   }
-}
+});

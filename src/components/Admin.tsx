@@ -24,10 +24,14 @@ export default function Admin() {
   const call = useCallback(async (url: string, init?: RequestInit) => {
     const token = user ? await user.getIdToken() : "";
     const r = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-    if (r.status === 401) throw new Error("Tu cuenta no tiene permiso de administración.");
-    return r.json();
+    if (r.status === 401) throw new Error("Tu cuenta no tiene permiso de administración (revisa ADMIN_EMAILS en Vercel).");
+    const txt = await r.text();
+    let j: { error?: string } & Record<string, unknown>;
+    try { j = JSON.parse(txt); } catch { throw new Error(`El servidor respondió ${r.status} sin datos. Abre /api/health para ver la causa.`); }
+    if (!r.ok) throw new Error(j.error ?? `Error ${r.status}`);
+    return j;
   }, [user]);
-  const load = useCallback(() => call("/api/admin/data").then(setData).catch((e) => setErr(e.message)), [call]);
+  const load = useCallback(() => call("/api/admin/data").then((d) => { setData(d as never); setErr(""); }).catch((e) => setErr(e.message)), [call]);
   useEffect(() => { if (authed) { load(); const id = setInterval(load, 15000); return () => clearInterval(id); } }, [authed, load]);
   const act = async (body: object) => { await call("/api/admin/action", { method: "POST", body: JSON.stringify(body) }); setOpen(null); load(); };
 

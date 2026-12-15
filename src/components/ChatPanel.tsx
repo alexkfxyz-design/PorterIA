@@ -29,8 +29,10 @@ export default function ChatPanel({ open, onClose, prefill, waNumber }: { open: 
     setInput(""); setBusy(true);
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
-      const j = await r.json();
-      setMsgs((m) => [...m, { from: "bot", text: j.reply ?? "No pude responder ahora. Intenta de nuevo.", at: now() }]);
+      const txt = await r.text();
+      let j: { reply?: string; error?: string } = {};
+      try { j = JSON.parse(txt); } catch { j = { error: `el servidor respondió ${r.status}` }; }
+      setMsgs((m) => [...m, { from: "bot", text: j.reply ?? `No pude responder ahora (${j.error ?? "error desconocido"}).`, at: now() }]);
     } catch {
       setMsgs((m) => [...m, { from: "bot", text: "Sin conexión. Intenta de nuevo.", at: now() }]);
     } finally { setBusy(false); }

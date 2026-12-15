@@ -1,12 +1,13 @@
 // Disponibilidad pública de los próximos días (sin datos personales).
 import { NextResponse } from "next/server";
+import { safe } from "@/lib/api";
 import { store } from "@/lib/db";
 import { SPACES, addDays, dayRules, freeWindows, todayLocal } from "@/lib/rules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = safe(async () => {
   const t = todayLocal(), to = addDays(t, 6);
   const all = await store().listReservations(t, to);
   const days = Array.from({ length: 7 }, (_, i) => addDays(t, i));
@@ -20,4 +21,4 @@ export async function GET() {
     }),
   }));
   return NextResponse.json({ today: t, days, spaces });
-}
+});
