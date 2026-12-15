@@ -11,6 +11,8 @@ import { UI_SPACES, uiSpace, type UiSpaceId } from "@/lib/spaces-ui";
 const Tower3D = dynamic(() => import("./Tower3D"), { ssr: false, loading: () => <div className="loading"><span>Cargando edificio…</span></div> });
 
 type Avail = { today: string; days: string[]; spaces: { id: string; days: { date: string; pct: number; free: [number, number][]; busy: [number, number][]; open: number; close: number }[] }[] };
+// foto real de cada ambiente (public/renders), se muestra en la ficha del espacio
+const PHOTO: Record<UiSpaceId, string> = { kitchen: "amb-kitchen.jpg", lounge: "amb-lounge.jpg", quincho: "amb-quinchos.jpg", bar: "amb-bar.jpg", terraza: "amb-terraza.jpg", piscina: "amb-piscina.jpg" };
 const DAY = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const dow = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd)).getUTCDay(); };
 const hh = (h: number) => (h >= 24 ? "00:00" : `${String(Math.floor(h)).padStart(2, "0")}:00`);
@@ -22,10 +24,12 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
   const [avail, setAvail] = useState<Avail | null>(null);
   const [floorMenu, setFloorMenu] = useState(false);
+  const [zoomPhoto, setZoomPhoto] = useState<string | null>(null);
   // Si hay imágenes en /public/renders se usa el visor fotorrealista; si no, el edificio 3D.
   const [photos, setPhotos] = useState<Manifest | null | undefined>(undefined);
   useEffect(() => {
-    if (new URLSearchParams(location.search).get("modo") === "3d") { setPhotos(null); return; }
+    // Portada en 3D interactivo; el visor de fotos queda disponible con ?modo=fotos
+    if (new URLSearchParams(location.search).get("modo") !== "fotos") { setPhotos(null); return; }
     loadManifest().then(setPhotos);
   }, []);
 
@@ -97,6 +101,10 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
             <motion.div key={s.id} className="card" role="dialog" aria-label={s.name}
               initial={{ opacity: 0, y: 30, scale: 0.97, filter: "blur(6px)" }} animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }} exit={{ opacity: 0, y: 20, filter: "blur(6px)" }} transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}>
               <button className="x" onClick={() => setSel(null)} aria-label="Cerrar">×</button>
+              <button type="button" className="card-photo" onClick={() => setZoomPhoto(PHOTO[s.id])} aria-label={`Ver foto de ${s.name}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/renders/${PHOTO[s.id]}`} alt="" onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = "none"; }} />
+              </button>
               <small>{s.floor === 0 ? "Planta baja" : s.floor === 14 ? "Azotea · piso 13" : `Piso ${s.floor}`} · {s.n}</small>
               <h2>{s.name}</h2>
               <p>{s.blurb}</p>
@@ -135,7 +143,19 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
           <span aria-hidden>☾</span>
           <output>{clock}</output>
         </div>
-      </section>
+              <AnimatePresence>
+          {zoomPhoto && (
+            <motion.div className="ph-modal" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setZoomPhoto(null)}>
+              <motion.figure initial={{ y: 24, scale: 0.97 }} animate={{ y: 0, scale: 1 }} exit={{ y: 12 }} onClick={(e) => e.stopPropagation()}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/renders/${zoomPhoto}`} alt={s?.name ?? ""} style={{ aspectRatio: "3 / 2" }} />
+                <figcaption><div><small>{s?.n}</small><b>{s?.name}</b><span>{s?.blurb}</span></div>
+                  <button type="button" className="x" onClick={() => setZoomPhoto(null)} aria-label="Cerrar">×</button></figcaption>
+              </motion.figure>
+            </motion.div>
+          )}
+        </AnimatePresence>
+</section>
 
       <section className="band how">
         <h2>Así trabaja el conserje</h2>

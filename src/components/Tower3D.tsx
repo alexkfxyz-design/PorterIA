@@ -124,10 +124,11 @@ function SkyDome() {
 // ---------- materiales compartidos ----------
 function useMaterials() {
   return useMemo(() => {
-    const concrete = new THREE.MeshStandardMaterial({ color: "#f2ede5", roughness: 0.6 });
+    const concrete = new THREE.MeshStandardMaterial({ color: "#f5f2ec", roughness: 0.55 });
+    const teak = new THREE.MeshStandardMaterial({ color: "#8d5f3d", roughness: 0.55 });
     const bronze = new THREE.MeshStandardMaterial({ color: "#8a6a4a", roughness: 0.35, metalness: 0.75 });
-    const glass = new THREE.MeshStandardMaterial({ color: "#8fb3c6", roughness: 0.08, metalness: 0.55, transparent: true, opacity: 0.9, envMapIntensity: 1.8 });
-    const rail = new THREE.MeshBasicMaterial({ color: "#d8ebf3", transparent: true, opacity: 0.18, depthWrite: false });
+    const glass = new THREE.MeshStandardMaterial({ color: "#6d8794", roughness: 0.05, metalness: 0.7, transparent: true, opacity: 0.88, envMapIntensity: 2 });
+    const rail = new THREE.MeshStandardMaterial({ color: "#cfe3ea", roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
     const wood = new THREE.MeshStandardMaterial({ color: "#8b5e3c", roughness: 0.6 });
     const stone = new THREE.MeshStandardMaterial({ color: "#f2ede6", roughness: 0.35 });
     const fabric = new THREE.MeshStandardMaterial({ color: "#c9b79c", roughness: 0.95 });
@@ -139,7 +140,7 @@ function useMaterials() {
     const interiors = ["#ffb36b", "#ffc98a", "#f7a35c"].map((c) => new THREE.MeshStandardMaterial({ color: "#3b2d22", roughness: 0.8, emissive: new THREE.Color(c), emissiveIntensity: 0.05 }));
     const marble = new THREE.MeshStandardMaterial({ color: "#efe8de", roughness: 0.25, metalness: 0.05 });
     const wall = new THREE.MeshStandardMaterial({ color: "#5a4030", roughness: 0.55 });
-    return { interiors, marble, wall, concrete, bronze, glass, rail, wood, stone, fabric, dark, green, glow, ember };
+    return { interiors, marble, wall, teak, concrete, bronze, glass, rail, wood, stone, fabric, dark, green, glow, ember };
   }, []);
 }
 type Mats = ReturnType<typeof useMaterials>;
@@ -185,6 +186,48 @@ function WindowLights({ n, amenity }: { n: number; amenity: boolean }) {
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, panes.length]} material={mat}>
       <planeGeometry args={[1.15, FH - 0.5]} />
+    </instancedMesh>
+  );
+}
+
+const BAL = 0.85; // profundidad del balcón
+// baranda de vidrio continua alrededor del balcón (una sola malla)
+let _railGeo: THREE.BufferGeometry | null = null;
+function railGeo() {
+  if (_railGeo) return _railGeo;
+  const h = 0.55, y = 0.26 + h / 2, w = W + BAL * 2 - 0.1, d = D + BAL * 2 - 0.1;
+  const parts = [
+    new THREE.PlaneGeometry(w, h).translate(0, y, d / 2), new THREE.PlaneGeometry(w, h).translate(0, y, -d / 2),
+    new THREE.PlaneGeometry(d, h).rotateY(Math.PI / 2).translate(w / 2, y, 0), new THREE.PlaneGeometry(d, h).rotateY(Math.PI / 2).translate(-w / 2, y, 0),
+  ];
+  return (_railGeo = mergeGeometries(parts)!);
+}
+function RailRing() {
+  const m = useMats();
+  return <mesh geometry={railGeo()} material={m.rail} />;
+}
+// paneles verticales de madera en la fachada (como en las imágenes), instanciados por piso
+const PANEL_POS: [number, number, number][] = (() => {
+  const out: [number, number, number][] = [];
+  for (const x of [-W / 2 + 1.6, -1.2, 2.6]) { out.push([x, D / 2 + 0.06, 0]); out.push([x, -D / 2 - 0.06, 0]); }
+  for (const z of [-D / 2 + 1.6, 1.8]) { out.push([W / 2 + 0.06, z, 1]); out.push([-W / 2 - 0.06, z, 1]); }
+  return out;
+})();
+function Panels() {
+  const m = useMats();
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useEffect(() => {
+    const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1);
+    PANEL_POS.forEach(([a, b, side], i) => {
+      q.setFromEuler(new THREE.Euler(0, side ? Math.PI / 2 : 0, 0));
+      const pos = side ? new THREE.Vector3(a, 0.26 + (FH - 0.26) / 2, b) : new THREE.Vector3(a, 0.26 + (FH - 0.26) / 2, b);
+      mtx.compose(pos, q, sc); ref.current!.setMatrixAt(i, mtx);
+    });
+    ref.current!.instanceMatrix.needsUpdate = true;
+  }, []);
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, PANEL_POS.length]} material={m.teak} castShadow>
+      <boxGeometry args={[1.1, FH - 0.26, 0.14]} />
     </instancedMesh>
   );
 }
@@ -303,11 +346,11 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
   });
   return (
     <group ref={g} position={[0, floorY(n), 0]}>
-      <RoundedBox args={[W + 0.7, 0.22, D + 0.7]} radius={0.1} position={[0, 0.11, 0]} material={m.concrete} castShadow receiveShadow />
-      <RoundedBox args={[W, FH - 0.22, D]} radius={0.35} position={[0, 0.22 + (FH - 0.22) / 2, 0]} material={glass} />
-      {/* baranda de vidrio del balcón */}
-      <mesh position={[0, 0.5, D / 2 + 0.33]} material={m.rail}><planeGeometry args={[W + 0.6, 0.55]} /></mesh>
-      {selFloor !== n && <Fins />}
+      {/* losa blanca que sale como balcón por los cuatro lados */}
+      <RoundedBox args={[W + BAL * 2, 0.26, D + BAL * 2]} radius={0.08} smoothness={2} position={[0, 0.13, 0]} material={m.concrete} castShadow receiveShadow />
+      <mesh position={[0, 0.26 + (FH - 0.26) / 2, 0]} material={glass}><boxGeometry args={[W, FH - 0.26, D]} /></mesh>
+      <RailRing />
+      {selFloor !== n && <Panels />}
       {!amen && <mesh position={[0, 0.22 + (FH - 0.22) / 2, 0]} material={m.interiors[n % 3]}><boxGeometry args={[W - 0.9, FH - 0.3, D - 0.9]} /></mesh>}
       <WindowLights n={n} amenity={!!amen} />
       {amen?.map((id) => <Furniture key={id} id={id} />)}
@@ -459,38 +502,97 @@ function Palm({ p, s = 1, r = 0 }: { p: [number, number, number]; s?: number; r?
   );
 }
 
+// Océano: normales animadas (textura) + fresnel hacia el color del cielo + brillo del sol. Sin render de reflejo: barato.
+const OCEAN_VERT = `varying vec3 vWorld; varying vec2 vUv;
+#include <fog_pars_vertex>
+void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); vWorld = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+#include <fog_vertex>
+}`;
+const OCEAN_FRAG = `uniform sampler2D nmap; uniform float time; uniform vec3 deep; uniform vec3 shallow; uniform vec3 sky; uniform vec3 sunDir; uniform vec3 sunCol; uniform float night;
+varying vec3 vWorld; varying vec2 vUv;
+#include <fog_pars_fragment>
+void main(){
+  vec2 p = vWorld.xz * 0.035;
+  vec3 n1 = texture2D(nmap, p + vec2(time*0.012, time*0.008)).rgb;
+  vec3 n2 = texture2D(nmap, p*2.3 - vec2(time*0.017, -time*0.011)).rgb;
+  vec3 n = normalize(vec3((n1.r+n2.r-1.0)*1.4, 1.0, (n1.g+n2.g-1.0)*1.4));
+  vec3 v = normalize(cameraPosition - vWorld);
+  float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+  float shore = smoothstep(-110.0, -78.0, vWorld.z);
+  vec3 base = mix(deep, shallow, shore*0.8);
+  vec3 col = mix(base, sky, clamp(fres*0.85+0.08, 0.0, 1.0));
+  vec3 h = normalize(normalize(sunDir) + v);
+  col += sunCol * pow(max(dot(n, h), 0.0), 220.0) * 2.2 * (1.0 - night);
+  float foam = smoothstep(0.55, 1.0, sin(vWorld.z*0.9 + time*1.2 + n1.r*3.0)*0.5+0.5) * smoothstep(-92.0, -80.0, vWorld.z);
+  col = mix(col, vec3(0.95), foam*0.55*(1.0-night*0.7));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`;
+function Ocean() {
+  const env = useEnv();
+  const nmap = useMemo(() => { const t = new THREE.TextureLoader().load("/tex/waternormals.jpg"); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }, []);
+  const c = useMemo(() => ({
+    deepDay: new THREE.Color("#1c5f7c"), deepNight: new THREE.Color("#061220"), shDay: new THREE.Color("#3fa3b8"), shNight: new THREE.Color("#0b2330"),
+    skyDay: new THREE.Color("#bcd6e6"), skyDusk: new THREE.Color("#f1b58e"), skyNight: new THREE.Color("#18233d"), sun: new THREE.Color("#fff1d8"),
+  }), []);
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG, fog: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+      nmap: { value: null }, time: { value: 0 }, deep: { value: new THREE.Color() }, shallow: { value: new THREE.Color() },
+      sky: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 },
+    }]),
+  }), []);
+  useFrame(({ clock }) => {
+    const u = mat.uniforms, n = env.night;
+    u.nmap.value = nmap; u.time.value = clock.elapsedTime;
+    (u.deep.value as THREE.Color).copy(c.deepDay).lerp(c.deepNight, THREE.MathUtils.smoothstep(n, 0.55, 0.95));
+    (u.shallow.value as THREE.Color).copy(c.shDay).lerp(c.shNight, THREE.MathUtils.smoothstep(n, 0.55, 0.95));
+    const a = THREE.MathUtils.smoothstep(n, 0.35, 0.7), b = THREE.MathUtils.smoothstep(n, 0.7, 0.97);
+    (u.sky.value as THREE.Color).copy(c.skyDay).lerp(c.skyDusk, a).lerp(c.skyNight, b);
+    (u.sunDir.value as THREE.Vector3).copy(env.sun);
+    (u.sunCol.value as THREE.Color).copy(c.sun);
+    u.night.value = n;
+  });
+  return <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, -480]} material={mat}><planeGeometry args={[2400, 800]} /></mesh>;
+}
+
 function Ground() {
   const env = useEnv();
-  const sand = useMemo(() => new THREE.MeshStandardMaterial({ color: "#ead8b8", roughness: 1 }), []);
-  const lawn = useMemo(() => new THREE.MeshStandardMaterial({ color: "#6f9a5c", roughness: 1 }), []);
-  const plaza = useMemo(() => new THREE.MeshStandardMaterial({ color: "#efe7da", roughness: 0.8 }), []);
-  const sea = useMemo(() => new THREE.MeshStandardMaterial({ color: "#2f95b5", roughness: 0.25, metalness: 0.25, envMapIntensity: 1.2 }), []);
-  const day = useMemo(() => new THREE.Color("#2b88a8"), []), dusk = useMemo(() => new THREE.Color("#4a86a6"), []), nightC = useMemo(() => new THREE.Color("#0b1826"), []);
-  const sandDay = useMemo(() => new THREE.Color("#ead8b8"), []), sandNight = useMemo(() => new THREE.Color("#4c4236"), []);
-  const lawnDay = useMemo(() => new THREE.Color("#6f9a5c"), []), lawnNight = useMemo(() => new THREE.Color("#22331f"), []);
+  const sand = useMemo(() => new THREE.MeshStandardMaterial({ color: "#dcc6a2", roughness: 1 }), []);
+  const lawn = useMemo(() => new THREE.MeshStandardMaterial({ color: "#5f8a4e", roughness: 1 }), []);
+  const plaza = useMemo(() => new THREE.MeshStandardMaterial({ color: "#e9e2d6", roughness: 0.8 }), []);
+  const asphalt = useMemo(() => new THREE.MeshStandardMaterial({ color: "#4a4a4c", roughness: 0.9 }), []);
+  const walk = useMemo(() => new THREE.MeshStandardMaterial({ color: "#cdbfa9", roughness: 0.9 }), []);
+  const sandDay = useMemo(() => new THREE.Color("#dcc6a2"), []), sandNight = useMemo(() => new THREE.Color("#4c4236"), []);
+  const lawnDay = useMemo(() => new THREE.Color("#5f8a4e"), []), lawnNight = useMemo(() => new THREE.Color("#1f2f1c"), []);
   useFrame(() => {
     const n = env.night;
-    if (n < 0.6) sea.color.copy(day).lerp(dusk, n / 0.6); else sea.color.copy(dusk).lerp(nightC, (n - 0.6) / 0.4);
     sand.color.copy(sandDay).lerp(sandNight, THREE.MathUtils.smoothstep(n, 0.5, 1));
     lawn.color.copy(lawnDay).lerp(lawnNight, THREE.MathUtils.smoothstep(n, 0.5, 1));
   });
+  const flat = { rotation: [-Math.PI / 2, 0, 0] as [number, number, number], receiveShadow: true };
   return (
     <>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 260]} receiveShadow material={sand}><planeGeometry args={[1400, 600]} /></mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, -240]} material={sea}><planeGeometry args={[1200, 400]} /></mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.0, -40.5]}><planeGeometry args={[400, 1.2]} /><meshBasicMaterial color="#ffffff" transparent opacity={0.5} /></mesh>
+      {/* ciudad/terreno detrás, arena, costanera y calle frente al mar */}
+      <mesh {...flat} position={[0, -0.02, 296]} material={sand}><planeGeometry args={[2400, 650]} /></mesh>
+      <mesh {...flat} position={[0, -0.03, -56]} material={sand}><planeGeometry args={[2400, 50]} /></mesh>
+      <mesh {...flat} position={[0, 0.0, -27]} material={asphalt}><planeGeometry args={[2400, 7]} /></mesh>
+      <mesh {...flat} position={[0, 0.005, -32.5]} material={walk}><planeGeometry args={[2400, 4]} /></mesh>
+      <mesh {...flat} position={[0, 0.01, -27]}><planeGeometry args={[2400, 0.15]} /><meshBasicMaterial color="#e8e2d2" /></mesh>
+      <Ocean />
       {/* jardín y plaza alrededor de la torre */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[4, 0.005, 4]} receiveShadow material={lawn}><circleGeometry args={[30, 64]} /></mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} receiveShadow material={plaza}><circleGeometry args={[13, 64]} /></mesh>
-      {/* paseo de acceso */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 22]} receiveShadow><planeGeometry args={[7, 26]} /><meshStandardMaterial color="#cfc2ae" roughness={0.9} /></mesh>
+      <mesh {...flat} position={[4, 0.005, 6]} material={lawn}><planeGeometry args={[64, 44]} /></mesh>
+      <mesh {...flat} position={[0, 0.012, 0]} material={plaza}><circleGeometry args={[13, 64]} /></mesh>
+      <mesh {...flat} position={[0, 0.01, 22]}><planeGeometry args={[7, 26]} /><meshStandardMaterial color="#cfc2ae" roughness={0.9} /></mesh>
     </>
   );
 }
 
 // ---------- cámara ----------
 const VIEWS: Record<string, [number, number, number, number, number, number]> = {
-  hero: [42, 13, 58, -9, 12.5, 0],
+  hero: [44, 20, 60, 0, 13, 0],
   terraza: [16, ROOF + 9, 20, 0, ROOF + 0.5, 0],
   piscina: [30, 9, 28, 16, 0, 8],
 };
