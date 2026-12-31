@@ -1,12 +1,19 @@
 "use client";
 // Torre 3D del Edificio Playa Serena: ciclo día/noche, pisos que se levantan para mostrar
 // cada área común y cámara cinematográfica. Todo es geometría procedural (sin modelos externos).
-import { CameraControls, Environment, Html, Lightformer, RoundedBox, Stars } from "@react-three/drei";
+import { CameraControls, Html, RoundedBox } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
+import { Bloom, DepthOfField, EffectComposer, HueSaturation, Noise, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
+import { BlendFunction, ToneMappingMode } from "postprocessing";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { Backdrop } from "./tower/backdrop";
+import { damp, EnvCtx, EnvDriver, lerp, makeEnv, rand, smooth, U, useEnv, type Weather } from "./tower/env";
+import { Rain } from "./tower/rain";
+import { Ocean } from "./tower/sea";
+import { SkyDome } from "./tower/sky";
+import { surf } from "./tower/surface";
 import { UI_SPACES, type UiSpaceId } from "@/lib/spaces-ui";
 
 // ---------- medidas ----------
@@ -15,108 +22,32 @@ const floorY = (n: number) => (n <= 0 ? 0 : LOBBY + (n - 1) * FH);
 const ROOF = floorY(FLOORS + 1);
 const AMENITY: Record<number, UiSpaceId[]> = { 9: ["kitchen"], 10: ["lounge"], 13: ["quincho", "bar"] };
 
-// ---------- estado compartido por cuadro (sin re-render) ----------
-type Env = { night: number; target: number; sun: THREE.Vector3; dirty: boolean };
-const EnvCtx = createContext<Env>({ night: 0.6, target: 0.6, sun: new THREE.Vector3(), dirty: true });
-const useEnv = () => useContext(EnvCtx);
-const lerp = THREE.MathUtils.lerp;
-const damp = THREE.MathUtils.damp;
-
-function EnvDriver({ t }: { t: number }) {
-  const env = useEnv();
-  const { scene } = useThree();
-  const fogDay = useMemo(() => new THREE.Color("#cfdce6"), []), fogDusk = useMemo(() => new THREE.Color("#e2b79c"), []), fogNight = useMemo(() => new THREE.Color("#0f1726"), []);
-  useEffect(() => { env.target = t; }, [t, env]);
-  useFrame((_, dt) => {
-    const prev = env.night;
-    env.night = damp(env.night, env.target, 2.5, dt);
-    if (Math.abs(env.night - prev) > 1e-4) env.dirty = true;
-    const n = env.night;
-    const elev = lerp(0.62, -0.14, n); // altura del sol en radianes
-    const az = lerp(-0.9, -1.35, n);
-    env.sun.set(Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)).multiplyScalar(100);
-    if (scene.fog instanceof THREE.Fog) {
-      const c = scene.fog.color;
-      if (n < 0.7) c.copy(fogDay).lerp(fogDusk, THREE.MathUtils.smoothstep(n, 0.35, 0.7));
-      else c.copy(fogDusk).lerp(fogNight, THREE.MathUtils.smoothstep(n, 0.7, 0.97));
-    }
-  });
-  return null;
-}
+// punto de foco de la cámara: el desenfoque de fondo se calcula respecto a él
+const FOCUS = new THREE.Vector3(0, 13, 0);
 
 function Lights() {
   const env = useEnv();
   const mats = useMats();
   const sun = useRef<THREE.DirectionalLight>(null), hemi = useRef<THREE.HemisphereLight>(null), moon = useRef<THREE.DirectionalLight>(null);
-  const warm = useMemo(() => new THREE.Color("#ffd2a1"), []), white = useMemo(() => new THREE.Color("#fff6ea"), []);
+  const warm = useMemo(() => new THREE.Color("#ff9d5c"), []), white = useMemo(() => new THREE.Color("#fff1dc"), []);
   useFrame(() => {
-    const n = env.night;
+    const n = env.night, storm = smooth(env.cloud, 0.45, 1);
     if (sun.current) {
       sun.current.position.copy(env.sun).multiplyScalar(0.6);
-      sun.current.intensity = Math.max(0, lerp(3.2, -0.6, n));
-      sun.current.color.copy(white).lerp(warm, Math.min(1, n * 1.6));
+      sun.current.intensity = 4.2 * (1 - smooth(n, 0.62, 0.84)) * (1 - storm * 0.88);
+      sun.current.color.copy(white).lerp(warm, smooth(n, 0.3, 0.7));
     }
-    if (hemi.current) hemi.current.intensity = lerp(1.25, 0.18, n);
-    if (moon.current) moon.current.intensity = lerp(0, 0.5, THREE.MathUtils.smoothstep(n, 0.6, 1));
-    const glowAmt = THREE.MathUtils.smoothstep(n, 0.3, 0.8);
+    if (hemi.current) hemi.current.intensity = lerp(0.45, 0.12, n) + U.uFlash.value * 1.6;
+    if (moon.current) moon.current.intensity = 0.55 * smooth(n, 0.65, 1) * (1 - storm * 0.5);
+    const glowAmt = Math.max(smooth(n, 0.3, 0.8), storm * 0.45);
     mats.interiors.forEach((mt, i) => { mt.emissiveIntensity = 0.06 + glowAmt * (0.55 + i * 0.18); });
   });
   return (
     <>
       <hemisphereLight ref={hemi} args={["#cfe3f5", "#b79a78", 1]} />
-      <directionalLight ref={sun} castShadow position={[40, 50, 30]} shadow-mapSize={[1024, 1024]} shadow-bias={-0.0004}
-        shadow-camera-left={-40} shadow-camera-right={40} shadow-camera-top={40} shadow-camera-bottom={-40} shadow-camera-far={200} />
+      <directionalLight ref={sun} castShadow position={[40, 50, 30]} shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.05}
+        shadow-camera-left={-46} shadow-camera-right={46} shadow-camera-top={46} shadow-camera-bottom={-46} shadow-camera-far={200} />
       <directionalLight ref={moon} position={[-30, 40, -20]} color="#8fa8ff" />
-    </>
-  );
-}
-
-// Cielo en degradado (barato: un solo cálculo por píxel) con halo del sol; reemplaza el Sky atmosférico.
-const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const SKY_FRAG = `uniform vec3 top; uniform vec3 horizon; uniform vec3 glow; uniform vec3 sunDir; uniform float glowAmt;
-varying vec3 vDir;
-void main(){
-  vec3 d = normalize(vDir);
-  float h = clamp(d.y, -0.2, 1.0);
-  vec3 col = mix(horizon, top, pow(smoothstep(-0.02, 0.55, h), 0.75));
-  float s = max(dot(d, normalize(sunDir)), 0.0);
-  col += glow * (pow(s, 12.0) * 0.55 + pow(s, 400.0) * 2.0) * glowAmt;
-  col = mix(col, horizon, smoothstep(0.0, -0.2, h));
-  gl_FragColor = vec4(col, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-function SkyDome() {
-  const env = useEnv();
-  const stars = useRef<THREE.Points>(null);
-  const k = useMemo(() => ({
-    topDay: new THREE.Color("#4f8fd0"), topDusk: new THREE.Color("#3e4f80"), topNight: new THREE.Color("#040915"),
-    horDay: new THREE.Color("#d9e8f1"), horDusk: new THREE.Color("#f0b088"), horNight: new THREE.Color("#141d33"),
-    glowDay: new THREE.Color("#fff4dc"), glowDusk: new THREE.Color("#ff9a55"),
-  }), []);
-  const mat = useMemo(() => new THREE.ShaderMaterial({
-    vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, glowAmt: { value: 1 } },
-  }), []);
-  useFrame(() => {
-    const n = env.night, u = mat.uniforms;
-    const a = THREE.MathUtils.smoothstep(n, 0.35, 0.7), b = THREE.MathUtils.smoothstep(n, 0.7, 0.97);
-    (u.top.value as THREE.Color).copy(k.topDay).lerp(k.topDusk, a).lerp(k.topNight, b);
-    (u.horizon.value as THREE.Color).copy(k.horDay).lerp(k.horDusk, a).lerp(k.horNight, b);
-    (u.glow.value as THREE.Color).copy(k.glowDay).lerp(k.glowDusk, a);
-    (u.sunDir.value as THREE.Vector3).copy(env.sun);
-    u.glowAmt.value = 1 - b;
-    if (stars.current) {
-      const m = stars.current.material as THREE.PointsMaterial;
-      m.transparent = true;
-      m.opacity = THREE.MathUtils.smoothstep(n, 0.7, 1);
-      stars.current.visible = m.opacity > 0.01;
-    }
-  });
-  return (
-    <>
-      <mesh material={mat} renderOrder={-1} frustumCulled={false}><sphereGeometry args={[1500, 32, 16]} /></mesh>
-      <Stars ref={stars as never} radius={300} depth={60} count={1500} factor={4} fade speed={0.4} />
     </>
   );
 }
@@ -124,21 +55,21 @@ function SkyDome() {
 // ---------- materiales compartidos ----------
 function useMaterials() {
   return useMemo(() => {
-    const concrete = new THREE.MeshStandardMaterial({ color: "#f5f2ec", roughness: 0.55 });
-    const teak = new THREE.MeshStandardMaterial({ color: "#8d5f3d", roughness: 0.55 });
+    const concrete = surf(new THREE.MeshStandardMaterial({ color: "#f3eee5", roughness: 0.6 }), "concrete");
+    const teak = surf(new THREE.MeshStandardMaterial({ color: "#a06c44", roughness: 0.55 }), "wood");
     const bronze = new THREE.MeshStandardMaterial({ color: "#8a6a4a", roughness: 0.35, metalness: 0.75 });
-    const glass = new THREE.MeshStandardMaterial({ color: "#6d8794", roughness: 0.05, metalness: 0.7, transparent: true, opacity: 0.88, envMapIntensity: 2 });
+    const glass = new THREE.MeshStandardMaterial({ color: "#6d8794", roughness: 0.05, metalness: 0.7, transparent: true, opacity: 0.88, envMapIntensity: 1.6 });
     const rail = new THREE.MeshStandardMaterial({ color: "#cfe3ea", roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
-    const wood = new THREE.MeshStandardMaterial({ color: "#8b5e3c", roughness: 0.6 });
-    const stone = new THREE.MeshStandardMaterial({ color: "#f2ede6", roughness: 0.35 });
-    const fabric = new THREE.MeshStandardMaterial({ color: "#c9b79c", roughness: 0.95 });
+    const wood = surf(new THREE.MeshStandardMaterial({ color: "#a37048", roughness: 0.6 }), "wood");
+    const stone = surf(new THREE.MeshStandardMaterial({ color: "#ece5da", roughness: 0.4 }), "concrete", { bump: 0.5 });
+    const fabric = surf(new THREE.MeshStandardMaterial({ color: "#d3c1a5", roughness: 0.95 }), "asphalt", { bump: 0.6 });
     const dark = new THREE.MeshStandardMaterial({ color: "#2a2623", roughness: 0.5, metalness: 0.3 });
-    const green = new THREE.MeshStandardMaterial({ color: "#3d6b4a", roughness: 0.8 });
+    const green = surf(new THREE.MeshStandardMaterial({ color: "#527f45", roughness: 0.8 }), "leaf", { bump: 2 });
     const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc983").multiplyScalar(3), toneMapped: false });
     const ember = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff7a3d").multiplyScalar(2.5), toneMapped: false });
     // núcleos interiores cálidos: se ven a través del vidrio y se encienden al atardecer
     const interiors = ["#ffb36b", "#ffc98a", "#f7a35c"].map((c) => new THREE.MeshStandardMaterial({ color: "#3b2d22", roughness: 0.8, emissive: new THREE.Color(c), emissiveIntensity: 0.05 }));
-    const marble = new THREE.MeshStandardMaterial({ color: "#efe8de", roughness: 0.25, metalness: 0.05 });
+    const marble = surf(new THREE.MeshStandardMaterial({ color: "#d9cbb8", roughness: 0.3, metalness: 0.05 }), "paver", { bump: 0.25 });
     const wall = new THREE.MeshStandardMaterial({ color: "#5a4030", roughness: 0.55 });
     return { interiors, marble, wall, teak, concrete, bronze, glass, rail, wood, stone, fabric, dark, green, glow, ember };
   }, []);
@@ -148,7 +79,6 @@ const MatCtx = createContext<Mats | null>(null);
 const useMats = () => useContext(MatCtx)!;
 
 // ---------- ventanas iluminadas (instanciadas) ----------
-function rand(seed: number) { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
 function WindowLights({ n, amenity }: { n: number; amenity: boolean }) {
   const env = useEnv();
   const ref = useRef<THREE.InstancedMesh>(null);
@@ -182,9 +112,9 @@ function WindowLights({ n, amenity }: { n: number; amenity: boolean }) {
     ref.current!.instanceMatrix.needsUpdate = true;
     if (ref.current!.instanceColor) ref.current!.instanceColor.needsUpdate = true;
   }, [panes]);
-  useFrame(() => { mat.opacity = THREE.MathUtils.smoothstep(env.night, 0.35, 0.9); mat.visible = mat.opacity > 0.01; });
+  useFrame(() => { mat.opacity = Math.max(smooth(env.night, 0.35, 0.9), smooth(env.cloud, 0.6, 1) * 0.45); mat.visible = mat.opacity > 0.01; });
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, panes.length]} material={mat}>
+    <instancedMesh ref={ref} args={[undefined, undefined, panes.length]} material={mat} renderOrder={-1}>
       <planeGeometry args={[1.15, FH - 0.5]} />
     </instancedMesh>
   );
@@ -228,28 +158,6 @@ function Panels() {
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, PANEL_POS.length]} material={m.teak} castShadow>
       <boxGeometry args={[1.1, FH - 0.26, 0.14]} />
-    </instancedMesh>
-  );
-}
-
-// ---------- aletas verticales de bronce ----------
-function Fins() {
-  const m = useMats();
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const pos = useMemo(() => {
-    const out: [number, number][] = [];
-    for (let x = -W / 2 + 0.7; x <= W / 2 - 0.6; x += 1.4) { out.push([x, D / 2 + 0.05]); out.push([x, -D / 2 - 0.05]); }
-    for (let z = -D / 2 + 0.7; z <= D / 2 - 0.6; z += 1.4) { out.push([W / 2 + 0.05, z]); out.push([-W / 2 - 0.05, z]); }
-    return out;
-  }, []);
-  useEffect(() => {
-    const mtx = new THREE.Matrix4();
-    pos.forEach(([x, z], i) => { mtx.makeTranslation(x, (FH - 0.22) / 2 + 0.22, z); ref.current!.setMatrixAt(i, mtx); });
-    ref.current!.instanceMatrix.needsUpdate = true;
-  }, [pos]);
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, pos.length]} material={m.bronze} castShadow>
-      <boxGeometry args={[0.08, FH - 0.22, 0.08]} />
     </instancedMesh>
   );
 }
@@ -340,9 +248,9 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
     g.current.position.y = damp(y0, floorY(n) + lift, 3.5, dt);
     if (Math.abs(g.current.position.y - y0) > 1e-3) env.dirty = true;
     const isSel = selFloor === n;
-    fade.v = damp(fade.v, isSel ? 0.08 : selFloor && n > selFloor ? 0.15 : 0.82, 3, dt);
+    fade.v = damp(fade.v, isSel ? 0.08 : selFloor && n > selFloor ? 0.15 : env.lite ? lerp(0.82, 0.4, smooth(env.night, 0.35, 0.8)) : 0.82, 3, dt);
     glass.opacity = fade.v;
-    glass.envMapIntensity = lerp(1.6, 0.35, env.night);
+    glass.envMapIntensity = lerp(1.7, 1, env.night);
   });
   return (
     <group ref={g} position={[0, floorY(n), 0]}>
@@ -352,7 +260,7 @@ function Floor({ n, selected, onPick }: { n: number; selected: UiSpaceId | null;
       <RailRing />
       {selFloor !== n && <Panels />}
       {!amen && <mesh position={[0, 0.22 + (FH - 0.22) / 2, 0]} material={m.interiors[n % 3]}><boxGeometry args={[W - 0.9, FH - 0.3, D - 0.9]} /></mesh>}
-      <WindowLights n={n} amenity={!!amen} />
+      {selFloor !== n && <WindowLights n={n} amenity={!!amen} />}
       {amen?.map((id) => <Furniture key={id} id={id} />)}
       {amen && <B s={[W - 0.4, 0.02, D - 0.4]} p={[0, 0.235, 0]} m={m.marble} />}
       {amen && <Partitions split={amen.length > 1} />}
@@ -440,12 +348,16 @@ function Roof({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
 function Lobby() {
   const m = useMats();
   const env = useEnv();
-  const warm = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd9a8").multiplyScalar(1.6), toneMapped: false, transparent: true }), []);
+  const warm = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc382").multiplyScalar(0.95), toneMapped: false, transparent: true }), []);
   useFrame(() => { warm.opacity = lerp(0.25, 1, env.night); });
   return (
     <group>
       <RoundedBox args={[W + 3, LOBBY, D + 2]} radius={0.3} position={[0, LOBBY / 2, 0]} material={m.concrete} castShadow receiveShadow />
       <mesh position={[0, LOBBY / 2 - 0.2, D / 2 + 1.01]} material={warm}><planeGeometry args={[W - 1, LOBBY - 1]} /></mesh>
+      {/* carpintería, puerta y mesón que dan escala al vidrio del lobby */}
+      {Array.from({ length: 10 }, (_, i) => <B key={i} s={[0.09, LOBBY - 1, 0.1]} p={[-6.5 + i * (13 / 9), LOBBY / 2 - 0.2, D / 2 + 1.06]} m={m.dark} />)}
+      <B s={[W - 1, 0.09, 0.1]} p={[0, LOBBY - 1.1, D / 2 + 1.06]} m={m.dark} />
+      <B s={[2.6, 0.85, 0.05]} p={[3.6, 0.72, D / 2 + 1.03]} m={m.wood} />
       <B s={[6, 0.15, 3]} p={[0, LOBBY - 0.4, D / 2 + 2.4]} m={m.bronze} />
       <B s={[0.12, LOBBY - 0.4, 0.12]} p={[-2.8, (LOBBY - 0.4) / 2, D / 2 + 3.7]} m={m.bronze} />
       <B s={[0.12, LOBBY - 0.4, 0.12]} p={[2.8, (LOBBY - 0.4) / 2, D / 2 + 3.7]} m={m.bronze} />
@@ -456,8 +368,24 @@ function Lobby() {
 function Pool({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: UiSpaceId) => void }) {
   const m = useMats();
   const env = useEnv();
-  const water = useMemo(() => new THREE.MeshStandardMaterial({ color: "#46c7d8", roughness: 0.05, metalness: 0.2, emissive: new THREE.Color("#1fb5d6"), emissiveIntensity: 0 }), []);
-  useFrame(({ clock }) => { water.emissiveIntensity = lerp(0.05, 1.6, env.night) + Math.sin(clock.elapsedTime * 1.5) * 0.05; });
+  // agua con baldosas, cáusticas que se mueven y ondas de lluvia; de noche se ilumina desde adentro
+  const water = useMemo(() => {
+    const w = new THREE.MeshStandardMaterial({ color: "#2fb0c4", roughness: 0.06, metalness: 0.1, emissive: new THREE.Color("#22b4d2"), emissiveIntensity: 0 });
+    w.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP;").replace("#include <project_vertex>", "#include <project_vertex>\nvWP = (modelMatrix*vec4(transformed,1.)).xyz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP; uniform sampler2D uNoise; uniform float uTime, uRain;")
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          vec2 pw = vWP.xz; float t1 = uTime*.05;
+          vec2 dn = vec2(texture2D(uNoise,pw*.09+t1).r-texture2D(uNoise,pw*.09+t1+.02).r, texture2D(uNoise,pw*.09-t1).b-texture2D(uNoise,pw*.09-t1+.02).b)*(1.+uRain*2.5);
+          normal = normalize(normal + mat3(viewMatrix)*vec3(dn.x,0.,dn.y)*.9);
+          vec2 pt = (pw + dn*1.6)/.5, ft = abs(fract(pt)-.5); float grid = smoothstep(.44,.49,max(ft.x,ft.y));
+          float ca = 1.-abs(texture2D(uNoise,pw*.11+t1).r-texture2D(uNoise,pw*.13-t1*1.2).r)*7.; ca = pow(max(ca,0.),3.);
+          float tone = .72 + .5*ca - .16*grid; diffuseColor.rgb *= tone; totalEmissiveRadiance *= tone;`);
+    };
+    return w;
+  }, []);
+  useFrame(() => { water.emissiveIntensity = lerp(0.12, 0.85, smooth(env.night, 0.5, 0.9)); });
   return (
     <group position={[16, 0, 8]}>
       <B s={[12, 0.3, 9]} p={[0, 0.15, 0]} m={m.stone} />
@@ -472,120 +400,25 @@ function Pool({ selected, onPick }: { selected: UiSpaceId | null; onPick: (id: U
   );
 }
 
-function Palm({ p, s = 1, r = 0 }: { p: [number, number, number]; s?: number; r?: number }) {
-  const m = useMats();
-  const { trunk, frond } = useMemo(() => {
-    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.5, 3, 0), new THREE.Vector3(0.3, 6, 0.3), new THREE.Vector3(-0.3, 8, 0.4)]);
-    const trunk = new THREE.TubeGeometry(c, 32, 0.16, 8, false);
-    // hoja: tira curva que cae hacia afuera, más ancha al centro
-    const g = new THREE.PlaneGeometry(3.6, 0.7, 18, 2);
-    const pos = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i) + 1.8, y = pos.getY(i), k = x / 3.6;
-      pos.setXYZ(i, x, -Math.pow(k, 2) * 1.6, y * Math.sin(Math.PI * Math.min(1, k * 1.1 + 0.05)));
-    }
-    g.computeVertexNormals();
-    const parts = Array.from({ length: 11 }, (_, i) => g.clone().applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(
-      new THREE.Euler(0, (i / 11) * Math.PI * 2 + (i % 2) * 0.2, 0.25 - (i % 3) * 0.12, "YXZ"))));
-    const frond = mergeGeometries(parts)!;
-    frond.translate(-0.3, 8, 0.4);
-    return { trunk, frond };
-  }, []);
-  const trunkMat = useMemo(() => new THREE.MeshStandardMaterial({ color: "#7a5d43", roughness: 0.9 }), []);
-  const leaf = useMemo(() => new THREE.MeshStandardMaterial({ color: "#3f6e47", roughness: 0.7, side: THREE.DoubleSide }), []);
-  return (
-    <group position={p} scale={s} rotation={[0, r, 0]}>
-      <mesh geometry={trunk} material={trunkMat} castShadow />
-      <mesh geometry={frond} material={leaf} castShadow />
-      <mesh position={[-0.3, 8, 0.4]} material={m.wood}><sphereGeometry args={[0.32, 10, 8]} /></mesh>
-    </group>
-  );
-}
-
-// Océano: normales animadas (textura) + fresnel hacia el color del cielo + brillo del sol. Sin render de reflejo: barato.
-const OCEAN_VERT = `varying vec3 vWorld; varying vec2 vUv;
-#include <fog_pars_vertex>
-void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); vWorld = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
-#include <fog_vertex>
-}`;
-const OCEAN_FRAG = `uniform sampler2D nmap; uniform float time; uniform vec3 deep; uniform vec3 shallow; uniform vec3 sky; uniform vec3 sunDir; uniform vec3 sunCol; uniform float night;
-varying vec3 vWorld; varying vec2 vUv;
-#include <fog_pars_fragment>
-void main(){
-  vec2 p = vWorld.xz * 0.035;
-  vec3 n1 = texture2D(nmap, p + vec2(time*0.012, time*0.008)).rgb;
-  vec3 n2 = texture2D(nmap, p*2.3 - vec2(time*0.017, -time*0.011)).rgb;
-  vec3 n = normalize(vec3((n1.r+n2.r-1.0)*1.4, 1.0, (n1.g+n2.g-1.0)*1.4));
-  vec3 v = normalize(cameraPosition - vWorld);
-  float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-  float shore = smoothstep(-110.0, -78.0, vWorld.z);
-  vec3 base = mix(deep, shallow, shore*0.8);
-  vec3 col = mix(base, sky, clamp(fres*0.85+0.08, 0.0, 1.0));
-  vec3 h = normalize(normalize(sunDir) + v);
-  col += sunCol * pow(max(dot(n, h), 0.0), 220.0) * 2.2 * (1.0 - night);
-  float foam = smoothstep(0.55, 1.0, sin(vWorld.z*0.9 + time*1.2 + n1.r*3.0)*0.5+0.5) * smoothstep(-92.0, -80.0, vWorld.z);
-  col = mix(col, vec3(0.95), foam*0.55*(1.0-night*0.7));
-  gl_FragColor = vec4(col, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-  #include <fog_fragment>
-}`;
-function Ocean() {
-  const env = useEnv();
-  const nmap = useMemo(() => { const t = new THREE.TextureLoader().load("/tex/waternormals.jpg"); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }, []);
-  const c = useMemo(() => ({
-    deepDay: new THREE.Color("#1c5f7c"), deepNight: new THREE.Color("#061220"), shDay: new THREE.Color("#3fa3b8"), shNight: new THREE.Color("#0b2330"),
-    skyDay: new THREE.Color("#bcd6e6"), skyDusk: new THREE.Color("#f1b58e"), skyNight: new THREE.Color("#18233d"), sun: new THREE.Color("#fff1d8"),
-  }), []);
-  const mat = useMemo(() => new THREE.ShaderMaterial({
-    vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-      nmap: { value: null }, time: { value: 0 }, deep: { value: new THREE.Color() }, shallow: { value: new THREE.Color() },
-      sky: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 },
-    }]),
-  }), []);
-  useFrame(({ clock }) => {
-    const u = mat.uniforms, n = env.night;
-    u.nmap.value = nmap; u.time.value = clock.elapsedTime;
-    (u.deep.value as THREE.Color).copy(c.deepDay).lerp(c.deepNight, THREE.MathUtils.smoothstep(n, 0.55, 0.95));
-    (u.shallow.value as THREE.Color).copy(c.shDay).lerp(c.shNight, THREE.MathUtils.smoothstep(n, 0.55, 0.95));
-    const a = THREE.MathUtils.smoothstep(n, 0.35, 0.7), b = THREE.MathUtils.smoothstep(n, 0.7, 0.97);
-    (u.sky.value as THREE.Color).copy(c.skyDay).lerp(c.skyDusk, a).lerp(c.skyNight, b);
-    (u.sunDir.value as THREE.Vector3).copy(env.sun);
-    (u.sunCol.value as THREE.Color).copy(c.sun);
-    u.night.value = n;
-  });
-  return <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, -480]} material={mat}><planeGeometry args={[2400, 800]} /></mesh>;
-}
-
 function Ground() {
-  const env = useEnv();
-  const sand = useMemo(() => new THREE.MeshStandardMaterial({ color: "#dcc6a2", roughness: 1 }), []);
-  const lawn = useMemo(() => new THREE.MeshStandardMaterial({ color: "#5f8a4e", roughness: 1 }), []);
-  const plaza = useMemo(() => new THREE.MeshStandardMaterial({ color: "#e9e2d6", roughness: 0.8 }), []);
-  const asphalt = useMemo(() => new THREE.MeshStandardMaterial({ color: "#4a4a4c", roughness: 0.9 }), []);
-  const walk = useMemo(() => new THREE.MeshStandardMaterial({ color: "#cdbfa9", roughness: 0.9 }), []);
-  const sandDay = useMemo(() => new THREE.Color("#dcc6a2"), []), sandNight = useMemo(() => new THREE.Color("#4c4236"), []);
-  const lawnDay = useMemo(() => new THREE.Color("#5f8a4e"), []), lawnNight = useMemo(() => new THREE.Color("#1f2f1c"), []);
-  useFrame(() => {
-    const n = env.night;
-    sand.color.copy(sandDay).lerp(sandNight, THREE.MathUtils.smoothstep(n, 0.5, 1));
-    lawn.color.copy(lawnDay).lerp(lawnNight, THREE.MathUtils.smoothstep(n, 0.5, 1));
-  });
+  const { sand, land, lawn, plaza, asphalt, walk, path } = useMemo(() => {
+    const m = (color: string, kind: Parameters<typeof surf>[1], bump = 1) => surf(new THREE.MeshStandardMaterial({ color, roughness: 0.95 }), kind, { ground: true, bump });
+    return { sand: m("#e2c79c", "sand"), land: m("#7f8a5c", "grass", 0.6), lawn: m("#6f9a4c", "grass"), plaza: m("#ddd2c1", "paver"), asphalt: m("#57565a", "asphalt"), walk: m("#d3bfa3", "paver"), path: m("#cdb99d", "paver") };
+  }, []);
   const flat = { rotation: [-Math.PI / 2, 0, 0] as [number, number, number], receiveShadow: true };
   return (
     <>
       {/* ciudad/terreno detrás, arena, costanera y calle frente al mar */}
-      <mesh {...flat} position={[0, -0.02, 296]} material={sand}><planeGeometry args={[2400, 650]} /></mesh>
+      <mesh {...flat} position={[0, -0.02, 296]} material={land}><planeGeometry args={[2400, 650]} /></mesh>
       <mesh {...flat} position={[0, -0.03, -56]} material={sand}><planeGeometry args={[2400, 50]} /></mesh>
       <mesh {...flat} position={[0, 0.0, -27]} material={asphalt}><planeGeometry args={[2400, 7]} /></mesh>
-      <mesh {...flat} position={[0, 0.005, -32.5]} material={walk}><planeGeometry args={[2400, 4]} /></mesh>
-      <mesh {...flat} position={[0, 0.01, -27]}><planeGeometry args={[2400, 0.15]} /><meshBasicMaterial color="#e8e2d2" /></mesh>
+      <mesh {...flat} position={[0, 0.02, -32.5]} material={walk}><planeGeometry args={[2400, 4]} /></mesh>
+      <mesh {...flat} position={[0, 0.03, -27]}><planeGeometry args={[2400, 0.15]} /><meshBasicMaterial color="#e8e2d2" /></mesh>
       <Ocean />
       {/* jardín y plaza alrededor de la torre */}
-      <mesh {...flat} position={[4, 0.005, 6]} material={lawn}><planeGeometry args={[64, 44]} /></mesh>
-      <mesh {...flat} position={[0, 0.012, 0]} material={plaza}><circleGeometry args={[13, 64]} /></mesh>
-      <mesh {...flat} position={[0, 0.01, 22]}><planeGeometry args={[7, 26]} /><meshStandardMaterial color="#cfc2ae" roughness={0.9} /></mesh>
+      <mesh {...flat} position={[4, 0.012, 6]} material={lawn}><planeGeometry args={[64, 44]} /></mesh>
+      <mesh {...flat} position={[0, 0.03, 0]} material={plaza}><circleGeometry args={[13, 64]} /></mesh>
+      <mesh {...flat} position={[0, 0.02, 22]} material={path}><planeGeometry args={[7, 26]} /></mesh>
     </>
   );
 }
@@ -597,7 +430,10 @@ const VIEWS: Record<string, [number, number, number, number, number, number]> = 
   piscina: [30, 9, 28, 16, 0, 8],
 };
 function viewFor(id: UiSpaceId | null) {
-  if (!id) return VIEWS.hero;
+  if (!id) { // en pantallas verticales la cámara se aleja para que la torre entre completa
+    const [x, y, z, ...to] = VIEWS.hero, far = window.innerWidth < window.innerHeight ? 1.45 : 1;
+    return [x * far, y * far, z * far, ...to] as [number, number, number, number, number, number];
+  }
   if (VIEWS[id]) return VIEWS[id];
   const f = UI_SPACES.find((s) => s.id === id)!.floor, y = floorY(f);
   const x = id === "bar" ? 5 : id === "quincho" ? -5 : 0;
@@ -606,7 +442,7 @@ function viewFor(id: UiSpaceId | null) {
 }
 function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boolean }) {
   const ref = useRef<CameraControls>(null);
-  const idle = useRef(0);
+  const idle = useRef(0), sway = useRef(0);
   const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
   useEffect(() => {
     const c = ref.current; if (!c) return;
@@ -617,7 +453,12 @@ function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boo
   useFrame((_, dt) => {
     const c = ref.current; if (!c) return;
     idle.current += dt;
-    if (!selected && idle.current > 4 && !reduced) c.rotate(dt * 0.035, 0, false);
+    c.getTarget(FOCUS);
+    // paseo lento de ida y vuelta: el mar y el faro nunca salen de cuadro
+    if (!selected && idle.current > 4 && !reduced) {
+      sway.current += Math.min(dt, 0.05);
+      c.rotate(Math.cos(sway.current * 0.12) * Math.min(dt, 0.05) * 0.045, 0, false);
+    }
   });
   return (
     <CameraControls ref={ref} makeDefault minDistance={8} maxDistance={140} maxPolarAngle={Math.PI / 2.05}
@@ -628,15 +469,15 @@ function CameraRig({ selected, intro }: { selected: UiSpaceId | null; intro: boo
 
 // ---------- escena ----------
 // Mide los primeros segundos; si el equipo no llega a ~30 cuadros/s pasa UNA vez a modo liviano
-// (menos resolución, sin postproceso). Nunca vuelve atrás, para no recrear buffers en bucle.
-function FpsProbe({ onSlow }: { onSlow: () => void }) {
+// (menos resolución, sin postproceso); si anda justo, solo quita el desenfoque de fondo. Nunca vuelve atrás, para no recrear buffers en bucle.
+function FpsProbe({ onResult }: { onResult: (fps: number) => void }) {
   const st = useRef({ t: 0, n: 0, done: false });
   useFrame((_, dt) => {
     const s = st.current; if (s.done) return;
     s.t += Math.min(dt, 0.5);
     if (s.t < 2.5) return;
     s.n++;
-    if (s.t >= 5.5) { s.done = true; if (s.n / (s.t - 2.5) < 30) onSlow(); }
+    if (s.t >= 5.5) { s.done = true; onResult(s.n / (s.t - 2.5)); }
   });
   return null;
 }
@@ -650,11 +491,14 @@ function ShadowGate() {
   return null;
 }
 
-export default function Tower3D({ t, selected, onPick }: { t: number; selected: UiSpaceId | null; onPick: (id: UiSpaceId) => void }) {
-  const env = useMemo<Env>(() => ({ night: t, target: t, sun: new THREE.Vector3(0, 50, 50), dirty: true }), []); // eslint-disable-line react-hooks/exhaustive-deps
+export default function Tower3D({ t, weather, selected, onPick }: { t: number; weather: Weather; selected: UiSpaceId | null; onPick: (id: UiSpaceId) => void }) {
+  const env = useMemo(() => makeEnv(t, weather), []); // eslint-disable-line react-hooks/exhaustive-deps
   // Resolución fija según el tamaño de pantalla: tope de ~1,8 MP de píxeles renderizados.
   // (Cambiarla en caliente recrea los buffers de postproceso: eso causaba tirones y pantallas negras.)
-  const [lite, setLite] = useState(false);
+  const [tier, setTier] = useState<0 | 1 | 2>(0); // 0 completo, 1 sin desenfoque, 2 liviano
+  const lite = tier === 2;
+  // sin postproceso la luz se recorta a 1: el vidrio se aclara de noche para que las ventanas se sigan viendo
+  useEffect(() => { env.lite = lite; }, [env, lite]);
   const [baseDpr] = useState(() => {
     if (typeof window === "undefined") return 1;
     const px = window.innerWidth * window.innerHeight;
@@ -674,33 +518,32 @@ export default function Tower3D({ t, selected, onPick }: { t: number; selected: 
         c.addEventListener("webglcontextrestored", () => setGen((g) => g + 1), { once: true });
         (window as unknown as { __gl?: THREE.WebGLRenderer }).__gl = gl;
       }}
-      gl={{ antialias: false, powerPreference: "high-performance", stencil: false, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 0.9 }}
-      camera={{ position: [80, 5, 110], fov: 30, near: 0.5, far: 3000 }}>
+      gl={{ antialias: false, powerPreference: "high-performance", stencil: false, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.1 }}
+      camera={{ position: [80, 5, 110], fov: 30, near: 0.5, far: 4000 }}>
       <ShadowGate />
-      <FpsProbe onSlow={() => setLite(true)} />
+      {!dbg.includes("hq") && <FpsProbe onResult={(fps) => { if (fps < 30) setTier(2); else if (fps < 48) setTier(1); }} />}
       <fog attach="fog" args={["#cfdce6", 140, 950]} />
       <EnvCtx.Provider value={env}>
         <MatProvider>
-          <EnvDriver t={t} />
+          <EnvDriver t={t} weather={weather} sheltered={!!selected && selected !== "piscina"} />
           {!dbg.includes("nosky") && <SkyDome />}
           <Lights />
-          {!dbg.includes("noenv") && <Environment resolution={256} frames={1}>
-            <Lightformer form="rect" intensity={3} color="#ffd9b0" position={[20, 15, 30]} scale={[40, 20, 1]} />
-            <Lightformer form="rect" intensity={1.5} color="#bcd7f2" position={[-30, 30, -20]} scale={[60, 30, 1]} />
-            <Lightformer form="ring" intensity={4} color="#fff1d6" position={[0, 60, 0]} scale={20} />
-          </Environment>}
           <Ground />
           <Lobby />
           {!dbg.includes("nofloor") && Array.from({ length: FLOORS }, (_, i) => <Floor key={i + 1} n={i + 1} selected={selected} onPick={onPick} />)}
           <Roof selected={selected} onPick={onPick} />
           <Pool selected={selected} onPick={onPick} />
-          <Palm p={[-13, 0, 12]} s={1.1} /><Palm p={[-18, 0, 3]} s={0.9} r={1} /><Palm p={[-15, 0, -6]} s={1} r={2.4} />
-          <Palm p={[25, 0, 15]} s={1.05} r={0.5} /><Palm p={[27, 0, 1]} s={0.85} r={1.7} /><Palm p={[9, 0, -9]} s={0.9} r={0.9} />
+          {!dbg.includes("nobg") && <Backdrop />}
+          <Rain lite={tier > 0} />
           <SelectedLight selected={selected} />
           <CameraRig selected={selected} intro={intro.current} />
           {!lite && !dbg.includes("nofx") && <EffectComposer multisampling={dpr < 1.3 ? 2 : 0}>
-            <Bloom mipmapBlur intensity={0.9} luminanceThreshold={1.1} luminanceSmoothing={0.15} levels={5} resolutionScale={0.5} />
-            <Vignette offset={0.25} darkness={0.5} />
+            {tier === 0 ? <DepthOfField target={FOCUS} worldFocusRange={90} bokehScale={2} resolutionScale={0.5} /> : <></>}
+            <Bloom mipmapBlur intensity={0.75} luminanceThreshold={1} luminanceSmoothing={0.2} levels={6} resolutionScale={0.5} />
+            <HueSaturation saturation={0.08} />
+            <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+            <Vignette offset={0.25} darkness={0.55} />
+            <Noise premultiply blendFunction={BlendFunction.SOFT_LIGHT} opacity={0.1} />
           </EffectComposer>}
         </MatProvider>
       </EnvCtx.Provider>

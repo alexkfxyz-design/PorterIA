@@ -75,9 +75,15 @@ button { cursor: pointer; }
 .week button:hover i { outline: 1px solid var(--sea); }
 
 /* día / noche */
-.dn { position: absolute; z-index: 6; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 18px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); width: min(380px, calc(100% - 32px)); color: var(--acc); }
+.dn { position: absolute; z-index: 6; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 18px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); width: min(600px, calc(100% - 32px)); color: var(--acc); }
 .dn input { flex: 1; accent-color: #f4eee6; height: 30px; }
 .dn output { font-size: 13px; color: var(--mute); width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.wx { display: flex; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); }
+.wx button { border: 0; background: none; border-radius: 999px; padding: 6px 11px; min-height: 34px; font-size: 13px; color: rgba(255,255,255,.75); transition: background .25s, color .25s; }
+.wx button:hover { background: rgba(255,255,255,.1); }
+.wx button.on { background: #f4eee6; color: #15120f; }
+@media (max-width: 620px) { .dn { flex-wrap: wrap; justify-content: center; border-radius: 22px; gap: 4px 12px; bottom: 12px; } .wx { width: 100%; justify-content: center; border-left: 0; padding: 0; } .hero .title { bottom: 126px; } }
 
 /* ---------- chat ---------- */
 .chat { position: fixed; z-index: 40; right: clamp(8px, 2vw, 24px); bottom: clamp(8px, 2vw, 24px); top: clamp(8px, 2vw, 24px); width: min(410px, calc(100% - 16px)); display: flex; flex-direction: column; border-radius: 26px; overflow: hidden; background: var(--wa); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 40px 100px rgba(0,0,0,.6); }

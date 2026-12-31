@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import ChatPanel from "./ChatPanel";
+import { WEATHERS, type Weather } from "./tower/env";
 import PhotoStage, { loadManifest, type Manifest } from "./PhotoStage";
 import { FEES, SPACES } from "@/lib/rules";
 import { UI_SPACES, uiSpace, type UiSpaceId } from "@/lib/spaces-ui";
@@ -18,7 +19,8 @@ const dow = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return
 const hh = (h: number) => (h >= 24 ? "00:00" : `${String(Math.floor(h)).padStart(2, "0")}:00`);
 
 export default function Experience({ waNumber }: { waNumber?: string }) {
-  const [t, setT] = useState(0.45);
+  const [t, setT] = useState(0.7);
+  const [weather, setWeather] = useState<Weather>("despejado");
   const [sel, setSel] = useState<UiSpaceId | null>(null);
   const [chat, setChat] = useState(false);
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
@@ -42,6 +44,7 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
     const sp = q.get("espacio"), tt = q.get("hora");
     if (sp && uiSpace(sp)) setSel(sp as UiSpaceId);
     if (tt && !Number.isNaN(Number(tt))) setT(Math.min(1, Math.max(0, Number(tt))));
+    const cl = q.get("clima") as Weather | null; if (cl && WEATHERS.includes(cl)) setWeather(cl);
     if (q.get("chat") === "1") setChat(true);
   }, []);
   useEffect(() => {
@@ -62,7 +65,7 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
         <div className="canvas">
           {photos === undefined ? <div className="loading"><span>Cargando edificio…</span></div>
             : photos ? <PhotoStage m={photos} t={t} selected={sel} onPick={(id) => setSel((c) => (c === id ? null : id))} />
-            : <Tower3D t={t} selected={sel} onPick={(id) => setSel((c) => (c === id ? null : id))} />}
+            : <Tower3D t={t} weather={weather} selected={sel} onPick={(id) => setSel((c) => (c === id ? null : id))} />}
         </div>
         <div className="shade" aria-hidden />
 
@@ -142,6 +145,9 @@ export default function Experience({ waNumber }: { waNumber?: string }) {
           <input type="range" min={0} max={1} step={0.001} value={t} onChange={(e) => setT(Number(e.target.value))} aria-label="Hora del día" />
           <span aria-hidden>☾</span>
           <output>{clock}</output>
+          {!photos && <div className="wx" role="group" aria-label="Clima">
+            {WEATHERS.map((w) => <button key={w} type="button" className={w === weather ? "on" : ""} aria-pressed={w === weather} onClick={() => setWeather(w)}>{w[0].toUpperCase() + w.slice(1)}</button>)}
+          </div>}
         </div>
               <AnimatePresence>
           {zoomPhoto && (
